@@ -10,6 +10,8 @@ import {
   calculateRefrigerationDailyCost,
   calculateAccessoriesDailyCost,
   calculateSingleProjectMetrics,
+  isFrozenProject,
+  isPotentialProject,
   LEASE_PAYMENT_TIMINGS,
   normalizeLeaseTiming,
   COST_ALLOCATION_MODES,
@@ -50,7 +52,9 @@ import {
   RotateCw,
   FolderOpen,
   Check,
-  AlertTriangle
+  AlertTriangle,
+  Calendar,
+  Play
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -209,7 +213,9 @@ const SimulationPage = () => {
   const [activeSimulationId, setActiveSimulationId] = useState(null);
   const [activeSimulationCode, setActiveSimulationCode] = useState('');
   const [showSavedRegistry, setShowSavedRegistry] = useState(false);
+  const [registryFilter, setRegistryFilter] = useState('standby'); // 'standby' | 'frozen' | 'all'
   const [regSaveBanner, setRegSaveBanner] = useState('');
+  const nextCalendarYear = new Date().getFullYear() + 1;
 
   // Calcolatore Automatico Km, Autostrada & Orografia da Indirizzi Tappe (API Pubbliche OSM/OSRM/Open-Meteo)
   const [routeStops, setRouteStops] = useState(() => DEFAULT_ROUTE_STOPS.map(s => ({ ...s })));
@@ -716,7 +722,8 @@ const SimulationPage = () => {
   };
 
   // Registra o aggiorna esplicitamente la simulazione nell'Archivio Preventivi
-  const handleSaveToRegistry = () => {
+  const handleSaveToRegistry = (options) => {
+    const opts = options && typeof options === 'object' && options.freeze ? options : null;
     const computed = buildSimulationResult();
     if (!computed) return;
     setSimulationResult(computed);
@@ -741,10 +748,30 @@ const SimulationPage = () => {
       generatedRouteName: activeRouteAnalysis.generatedRouteName || displayRoute
     } : null;
 
+    const freezeFields = opts
+      ? {
+          status: 'frozen',
+          previousStatus: existingSim?.status && existingSim.status !== 'frozen' ? existingSim.status : 'pending',
+          frozenReason: opts.reason || 'postponed',
+          postponedYear: opts.reason === 'postponed' ? (opts.postponedYear || nextCalendarYear) : null,
+          frozenAt: new Date().toISOString()
+        }
+      : {
+          status: existingSim?.status || 'pending',
+          ...(existingSim?.status === 'frozen'
+            ? {
+                previousStatus: existingSim.previousStatus,
+                frozenReason: existingSim.frozenReason,
+                postponedYear: existingSim.postponedYear,
+                frozenAt: existingSim.frozenAt
+              }
+            : {})
+        };
+
     const savedSim = storageService.saveSimulation({
       id: activeSimulationId || undefined,
       code: simCode,
-      status: existingSim?.status || 'pending',
+      ...freezeFields,
       convertedProjectId: existingSim?.convertedProjectId,
       convertedProjectCode: existingSim?.convertedProjectCode,
       convertedAt: existingSim?.convertedAt,
@@ -818,8 +845,15 @@ const SimulationPage = () => {
     setActiveSimulationId(savedSim.id);
     setActiveSimulationCode(savedSim.code);
     setSavedSimulations(storageService.getSimulations());
-    setRegSaveBanner(`Preventivo ${savedSim.code} salvato nell'Archivio Simulazioni.`);
-    setTimeout(() => setRegSaveBanner(''), 4000);
+    if (opts) {
+      const label = opts.reason === 'postponed' ? `rinviato al ${opts.postponedYear || nextCalendarYear}` : 'congelato';
+      setRegSaveBanner(`Preventivo ${savedSim.code} archiviato come ${label} (escluso dallo stand-by e dai conteggi).`);
+      setRegistryFilter('frozen');
+      setShowSavedRegistry(true);
+    } else {
+      setRegSaveBanner(`Preventivo ${savedSim.code} salvato nell'Archivio Simulazioni.`);
+    }
+    setTimeout(() => setRegSaveBanner(''), 4500);
   };
 
   // Crea una nuova simulazione pulita (per non sovrascrivere quella precedente in archivio)
@@ -1041,6 +1075,80 @@ const SimulationPage = () => {
       setActiveSimulationCode('');
     }
     setSavedSimulations(storageService.getSimulations());
+  };
+
+  // Congela o rinvia all'anno successivo una simulazione dell'archivio (sincronizzando eventuale commessa collegata)
+  const handleFreezeSimulation = (sim, reason = 'frozen', postponedYear = null) => {
+    if (!sim) return;
+    const isPostponed = reason === 'postponed';
+    const targetYear = isPostponed ? (postponedYear || nextCalendarYear) : null;
+    const frozenAt = new Date().toISOString();
+    const prevStatus = sim.status !== 'frozen' ? sim.status : (sim.previousStatus || 'pending');
+
+    storageService.updateSimulation(sim.id, {
+      status: 'frozen',
+      previousStatus: prevStatus,
+      frozenReason: reason,
+      postponedYear: targetYear,
+      frozenAt
+    });
+
+    // Sincronizzazione bidirezionale con l'eventuale commessa generata in Commesse & Budget
+    const allProjects = storageService.getProjects();
+    const linked = allProjects.find(p => p.id === sim.convertedProjectId || p.sourceSimulationId === sim.id);
+    let alsoFrozeProject = false;
+    if (linked && !isFrozenProject(linked)) {
+      const isOperationalActive = !isPotentialProject(linked);
+      const shouldFreezeLinked = !isOperationalActive || window.confirm(
+        `La simulazione ${sim.code} è già collegata alla commessa attiva "${linked.name}".\nVuoi congelare/rinviare anche la commessa nel Budget e liberare il mezzo?`
+      );
+      if (shouldFreezeLinked) {
+        storageService.updateProject(linked.id, {
+          contractStatus: 'frozen',
+          isPipelineFuture: false,
+          isFrozen: true,
+          frozenReason: reason,
+          postponedYear: targetYear,
+          frozenAt
+        });
+        alsoFrozeProject = true;
+      }
+    }
+
+    setSavedSimulations(storageService.getSimulations());
+    const label = isPostponed ? `rinviato al ${targetYear}` : 'congelato';
+    setRegSaveBanner(
+      `Preventivo ${sim.code} ${label} ed escluso dallo stand-by e dai conteggi${alsoFrozeProject ? ' (commessa collegata aggiornata)' : ''}.`
+    );
+    setTimeout(() => setRegSaveBanner(''), 5000);
+  };
+
+  // Riattiva una simulazione congelata/rinviata riportandola nell'elenco stand-by
+  const handleUnfreezeSimulation = (sim) => {
+    if (!sim) return;
+    storageService.updateSimulation(sim.id, {
+      status: sim.previousStatus || 'pending',
+      frozenReason: null,
+      postponedYear: null,
+      frozenAt: null
+    });
+
+    const allProjects = storageService.getProjects();
+    const linked = allProjects.find(p => p.id === sim.convertedProjectId || p.sourceSimulationId === sim.id);
+    if (linked && isFrozenProject(linked)) {
+      storageService.updateProject(linked.id, {
+        contractStatus: 'potential',
+        isPipelineFuture: true,
+        isFrozen: false,
+        frozenReason: null,
+        postponedYear: null,
+        frozenAt: null
+      });
+    }
+
+    setSavedSimulations(storageService.getSimulations());
+    setRegSaveBanner(`Preventivo ${sim.code} riattivato in elenco stand-by.`);
+    setTimeout(() => setRegSaveBanner(''), 4000);
   };
 
   // Converte direttamente una simulazione registrata nell'archivio in una Commessa Attiva o Trattativa in ProjectsPage
@@ -1712,7 +1820,12 @@ const SimulationPage = () => {
               className="inline-flex items-center space-x-2 px-4 py-2 bg-[#164e87] hover:bg-[#0e3a6c] text-white rounded-xl font-bold text-xs shadow-sm transition"
             >
               <FolderOpen className="w-4 h-4 text-cyan-300" />
-              <span>Registro Simulazioni ({savedSimulations.length})</span>
+              <span>Registro Simulazioni ({savedSimulations.filter(s => s.status !== 'frozen').length})</span>
+              {savedSimulations.some(s => s.status === 'frozen') && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-sky-500/30 text-sky-100 border border-sky-300/40">
+                  {savedSimulations.filter(s => s.status === 'frozen').length} cong.
+                </span>
+              )}
               {showSavedRegistry ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             </button>
           </div>
@@ -1736,27 +1849,76 @@ const SimulationPage = () => {
         )}
 
         {/* REGISTRO SIMULAZIONI & PREVENTIVI SALVATI (CONVERTIBILI IN COMMESSA SE ACCETTATI DAL CLIENTE) */}
-        {showSavedRegistry && (
+        {showSavedRegistry && (() => {
+          const activeRegistrySims = savedSimulations.filter(s => s.status !== 'frozen');
+          const frozenRegistrySims = savedSimulations.filter(s => s.status === 'frozen');
+          const visibleRegistrySims = registryFilter === 'frozen'
+            ? frozenRegistrySims
+            : registryFilter === 'all'
+              ? savedSimulations
+              : activeRegistrySims;
+
+          return (
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-            <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center space-x-2.5">
                 <span className="p-2 bg-blue-100 text-[#164e87] rounded-xl">
                   <FolderOpen className="w-4 h-4" />
                 </span>
                 <div>
                   <h2 className="text-sm font-black text-slate-900">
-                    Registro Simulazioni &amp; Preventivi Registrati ({savedSimulations.length})
+                    Registro Simulazioni &amp; Preventivi ({activeRegistrySims.length} attive/stand-by)
                   </h2>
                   <p className="text-[11px] text-slate-500">
-                    Le simulazioni salvate in archivio restano disponibili qui: puoi ricaricarle per modifiche o <strong>convertirle in Commessa Attiva</strong> appena accettate dal cliente.
+                    Le simulazioni <strong>congelate o rinviate al {nextCalendarYear}</strong> vengono rimosse dallo stand-by e da tutti i conteggi, ma restano archiviate e riattivabili con un clic.
                   </p>
                 </div>
               </div>
+
+              <div className="inline-flex p-1 bg-white rounded-xl border border-slate-200 text-[11px] gap-1 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setRegistryFilter('standby')}
+                  className={`px-2.5 py-1 rounded-lg font-bold transition whitespace-nowrap ${
+                    registryFilter === 'standby'
+                      ? 'bg-[#164e87] text-white shadow-sm'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  In Stand-by / Attive ({activeRegistrySims.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRegistryFilter('frozen')}
+                  className={`px-2.5 py-1 rounded-lg font-bold transition whitespace-nowrap ${
+                    registryFilter === 'frozen'
+                      ? 'bg-sky-600 text-white shadow-sm'
+                      : 'text-sky-800 hover:bg-sky-50'
+                  }`}
+                >
+                  ❄️ Congelate / Rinviate ({frozenRegistrySims.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRegistryFilter('all')}
+                  className={`px-2.5 py-1 rounded-lg font-bold transition whitespace-nowrap ${
+                    registryFilter === 'all'
+                      ? 'bg-slate-700 text-white shadow-sm'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  Tutte ({savedSimulations.length})
+                </button>
+              </div>
             </div>
 
-            {savedSimulations.length === 0 ? (
+            {visibleRegistrySims.length === 0 ? (
               <div className="p-6 text-center text-xs text-slate-500">
-                Nessuna simulazione registrata in archivio. Compila i parametri sotto e clicca <strong>&quot;Salva in Archivio&quot;</strong> per registrarla qui.
+                {registryFilter === 'frozen' ? (
+                  <>Nessuna simulazione congelata o rinviata in archivio.</>
+                ) : (
+                  <>Nessuna simulazione presente in stand-by. Compila i parametri sotto e clicca <strong>&quot;Salva in Archivio&quot;</strong> per registrarla qui.</>
+                )}
               </div>
             ) : (
               <div className="overflow-x-auto max-h-80 overflow-y-auto">
@@ -1772,10 +1934,11 @@ const SimulationPage = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {savedSimulations.map(sim => {
+                    {visibleRegistrySims.map(sim => {
                       const snap = sim.resultSnapshot || {};
                       const isAccepted = sim.status === 'accepted';
                       const isNegotiation = sim.status === 'in_negotiation';
+                      const isFrozen = sim.status === 'frozen';
                       const isCurrent = activeSimulationId === sim.id;
 
                       return (
@@ -1784,9 +1947,11 @@ const SimulationPage = () => {
                           className={`transition ${
                             isCurrent
                               ? 'bg-blue-50/70'
-                              : isAccepted
-                                ? 'bg-emerald-50/30 hover:bg-emerald-50/60'
-                                : 'hover:bg-slate-50'
+                              : isFrozen
+                                ? 'bg-slate-50/90 opacity-85 hover:opacity-100 border-l-4 border-l-sky-500'
+                                : isAccepted
+                                  ? 'bg-emerald-50/30 hover:bg-emerald-50/60'
+                                  : 'hover:bg-slate-50'
                           }`}
                         >
                           <td className="py-2.5 px-3 whitespace-nowrap">
@@ -1801,7 +1966,21 @@ const SimulationPage = () => {
                               )}
                             </div>
                             <div className="mt-1">
-                              {isAccepted ? (
+                              {isFrozen ? (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 border border-sky-300">
+                                  {sim.frozenReason === 'postponed' ? (
+                                    <>
+                                      <Calendar className="w-3 h-3 text-sky-700" />
+                                      Rinviata al {sim.postponedYear || nextCalendarYear}
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Snowflake className="w-3 h-3 text-sky-700" />
+                                      Congelata
+                                    </>
+                                  )}
+                                </span>
+                              ) : isAccepted ? (
                                 <button
                                   type="button"
                                   onClick={() => sim.convertedProjectId && navigate(`/projects?edit=${sim.convertedProjectId}`)}
@@ -1883,23 +2062,53 @@ const SimulationPage = () => {
                               >
                                 🔄 Ricarica
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => handleConvertSavedSimToProject(sim, 'active')}
-                                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-black text-[11px] shadow-sm transition flex items-center gap-1"
-                                title="Il cliente ha accettato il preventivo: convertilo immediatamente in Commessa Attiva a budget"
-                              >
-                                <Check className="w-3 h-3" />
-                                <span>Converti in Attiva</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleConvertSavedSimToProject(sim, 'potential')}
-                                className="px-2 py-1 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 rounded-lg font-bold text-[10px] transition"
-                                title="Invia a Commesse & Budget come Trattativa / What-If"
-                              >
-                                ⚡ In Trattativa
-                              </button>
+                              {isFrozen ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUnfreezeSimulation(sim)}
+                                  className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-black text-[11px] shadow-sm transition flex items-center gap-1"
+                                  title="Riporta questa simulazione nell'elenco stand-by / attive"
+                                >
+                                  <Play className="w-3 h-3" />
+                                  <span>Riattiva</span>
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleConvertSavedSimToProject(sim, 'active')}
+                                    className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-black text-[11px] shadow-sm transition flex items-center gap-1"
+                                    title="Il cliente ha accettato il preventivo: convertilo immediatamente in Commessa Attiva a budget"
+                                  >
+                                    <Check className="w-3 h-3" />
+                                    <span>Converti in Attiva</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleConvertSavedSimToProject(sim, 'potential')}
+                                    className="px-2 py-1 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 rounded-lg font-bold text-[10px] transition"
+                                    title="Invia a Commesse & Budget come Trattativa / What-If"
+                                  >
+                                    ⚡ In Trattativa
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleFreezeSimulation(sim, 'frozen', null)}
+                                    className="px-2 py-1 bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 rounded-lg font-bold text-[10px] transition"
+                                    title="Congela ed escludi dallo stand-by e dai conteggi"
+                                  >
+                                    ❄️ Congela
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleFreezeSimulation(sim, 'postponed', nextCalendarYear)}
+                                    className="px-2 py-1 bg-slate-100 hover:bg-sky-100 text-slate-700 hover:text-sky-900 border border-slate-300 rounded-lg font-bold text-[10px] transition"
+                                    title={`Rinvia al ${nextCalendarYear} ed escludi dallo stand-by e dai conteggi`}
+                                  >
+                                    📅 Rinvia {nextCalendarYear}
+                                  </button>
+                                </>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => handleDeleteSavedSimulation(sim.id)}
@@ -1918,7 +2127,8 @@ const SimulationPage = () => {
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* Layout a 2 colonne: Input a Sinistra, Risultati a Destra */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -3541,6 +3751,18 @@ const SimulationPage = () => {
                           </button>
                         </div>
                       )}
+
+                      <div className="flex items-center justify-center pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleSaveToRegistry({ freeze: true, reason: 'postponed', postponedYear: nextCalendarYear })}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 rounded-lg font-bold text-[11px] transition"
+                          title={`Archivia questa simulazione come congelata/rinviata al ${nextCalendarYear} senza inserirla nello stand-by né nei conteggi`}
+                        >
+                          <Snowflake className="w-3.5 h-3.5 text-sky-600" />
+                          <span>Congela / Rinvia al {nextCalendarYear} (Archivio Sospesi)</span>
+                        </button>
+                      </div>
                     </div>
                   )}
                   <p className="text-[11px] text-slate-400 text-center">

@@ -7,6 +7,7 @@ import {
   isProjectActiveInMonth,
   getProjectStartYear,
   isPotentialProject,
+  isFrozenProject,
   formatEUR,
   formatPercent,
   OPERATING_UNITS,
@@ -140,9 +141,13 @@ const DashboardPage = () => {
     setProjects(newProjects);
   };
 
+  // Esclude sempre le commesse congelate / rinviate da conteggi, stand-by e KPI
+  const activePortfolioProjects = useMemo(() => projects.filter(p => !isFrozenProject(p)), [projects]);
+  const frozenProjectsCount = projects.length - activePortfolioProjects.length;
+
   // Suddivisione Status Quo (operative) vs Trattative Pipeline
-  const statusQuoProjects = useMemo(() => projects.filter(p => !isPotentialProject(p)), [projects]);
-  const potentialProjects = useMemo(() => projects.filter(p => isPotentialProject(p)), [projects]);
+  const statusQuoProjects = useMemo(() => activePortfolioProjects.filter(p => !isPotentialProject(p)), [activePortfolioProjects]);
+  const potentialProjects = useMemo(() => activePortfolioProjects.filter(p => isPotentialProject(p)), [activePortfolioProjects]);
 
   // Commesse effettive in base al perimetro selezionato dall'utente
   const effectiveProjects = useMemo(() => {
@@ -152,8 +157,8 @@ const DashboardPage = () => {
     if (portfolioScope === 'potentialOnly') {
       return potentialProjects;
     }
-    return projects; // 'consolidated' = tutto il portfolio
-  }, [projects, statusQuoProjects, potentialProjects, portfolioScope]);
+    return activePortfolioProjects; // 'consolidated' = tutto il portfolio non congelato
+  }, [activePortfolioProjects, statusQuoProjects, potentialProjects, portfolioScope]);
 
   // Commesse effettivamente attive in almeno un mese dell'esercizio selezionato
   const activeProjectsInYear = useMemo(() => {
@@ -484,7 +489,7 @@ const DashboardPage = () => {
                   <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
                     portfolioScope === 'consolidated' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
                   }`}>
-                    {projects.length}
+                    {activePortfolioProjects.length}
                   </span>
                 </button>
 
@@ -566,6 +571,15 @@ const DashboardPage = () => {
               <span className="text-slate-600">
                 Esercizio temporale: <strong className="text-slate-900 font-bold">{selectedYear}</strong>
               </span>
+              {frozenProjectsCount > 0 && (
+                <Link
+                  to="/projects?filter=frozen"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-bold text-[11px] bg-sky-50 text-sky-800 border border-sky-200 hover:bg-sky-100 transition"
+                  title="Apri l'elenco delle commesse congelate o rinviate"
+                >
+                  <span>❄️ {frozenProjectsCount} {frozenProjectsCount === 1 ? 'congelata esclusa' : 'congelate escluse'}</span>
+                </Link>
+              )}
             </div>
             <span className="text-[11px] text-slate-400">
               Indicatori allineati al perimetro ed esercizio selezionati.

@@ -84,10 +84,19 @@ export const getProjectStartYear = (p) => {
 };
 
 /**
+ * Identifica univocamente se una commessa è congelata o rinviata (esclusa da stand-by e conteggi)
+ */
+export const isFrozenProject = (p) => {
+  if (!p) return false;
+  return p.contractStatus === 'frozen' || p.contractStatus === 'postponed' || Boolean(p.isFrozen);
+};
+
+/**
  * Identifica univocamente se una commessa è una trattativa / potenziale (What-If) o consolidata
  */
 export const isPotentialProject = (p) => {
   if (!p) return false;
+  if (isFrozenProject(p)) return false;
   if (p.contractStatus === 'potential') return true;
   if (p.contractStatus === 'active') return false;
   return Boolean(p.isPipelineFuture);
@@ -98,6 +107,7 @@ export const isPotentialProject = (p) => {
  */
 export const isProjectActiveInMonth = (project, monthIndex, targetYear = 2026, options = {}) => {
   if (!project?.startDate) return false;
+  if (isFrozenProject(project)) return false;
   const parts = String(project.startDate).split('-');
   const startYear = parseInt(parts[0], 10) || 2026;
   const startMonth = (parseInt(parts[1], 10) || 1) - 1; // 0..11

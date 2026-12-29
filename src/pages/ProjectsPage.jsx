@@ -9,6 +9,7 @@ import {
   isProjectActiveInMonth,
   getProjectStartYear,
   isPotentialProject,
+  isFrozenProject,
   LEASE_PAYMENT_TIMINGS,
   normalizeLeaseTiming,
   recalculateProjectCost,
@@ -97,6 +98,8 @@ const ProjectsPage = () => {
   const [showToolsMenu, setShowToolsMenu] = useState(false);
   const [budgetHorizon, setBudgetHorizon] = useState('2026'); // '2026' | '2027' | 'regime'
   const [simulationsCount, setSimulationsCount] = useState(0);
+  const [freezeToast, setFreezeToast] = useState(null);
+  const nextCalendarYear = new Date().getFullYear() + 1;
   const [showPerItemTerms, setShowPerItemTerms] = useState(false);
   const [editingProject, setEditingProject] = useState(null);
   const [newVariationDraft, setNewVariationDraft] = useState({
@@ -161,8 +164,12 @@ const ProjectsPage = () => {
     trailerLeaseDaily: 35,
     revenueDaily: 750,
     targetMarginPercent: 21,
-    contractStatus: 'active', // 'active' (Status Quo) | 'potential' (Trattativa / Simulazione)
+    contractStatus: 'active', // 'active' (Status Quo) | 'potential' (Trattativa / Simulazione) | 'frozen' (Congelata / Rinviata)
     isPipelineFuture: false,
+    isFrozen: false,
+    frozenReason: 'postponed',
+    postponedYear: nextCalendarYear,
+    frozenAt: null,
     paymentTermsClient: 60, // DSO: incasso clienti gg
     paymentTermsSuppliers: 30, // DPO: fornitori / terzisti gg
     paymentTermsLease: 30,
@@ -225,6 +232,11 @@ const ProjectsPage = () => {
     const newFromTrailer = searchParams.get('newFromTrailer');
     const openNew = searchParams.get('new');
     const editId = searchParams.get('edit');
+    const filterParam = searchParams.get('filter');
+    if (filterParam === 'frozen') {
+      setContractFilter('frozen');
+      setShowProjectsDetailList(true);
+    }
     if (newFromVehicle) {
       handleOpenCreateWithVehicle(newFromVehicle);
     } else if (newFromTrailer) {
@@ -256,7 +268,7 @@ const ProjectsPage = () => {
     setFleet(f);
     setTrailers(t);
     setSettings(s);
-    setSimulationsCount(Array.isArray(sims) ? sims.length : 0);
+    setSimulationsCount(Array.isArray(sims) ? sims.filter(sim => sim.status !== 'frozen').length : 0);
   };
 
   const handleOpenCreateWithVehicle = (vehicleId) => {
@@ -419,8 +431,12 @@ const ProjectsPage = () => {
         trailerLeaseDaily: project.trailerLeaseDaily || 0,
         revenueDaily: project.revenueDaily || 0,
         targetMarginPercent: project.targetMarginPercent !== undefined ? project.targetMarginPercent : (project.molPercent || 21),
-        contractStatus: project.contractStatus || (isFutureProject(project) ? 'potential' : 'active'),
-        isPipelineFuture: project.contractStatus === 'potential' || Boolean(project.isPipelineFuture),
+        contractStatus: isFrozenProject(project) ? 'frozen' : (project.contractStatus || (isFutureProject(project) ? 'potential' : 'active')),
+        isPipelineFuture: isFrozenProject(project) ? false : (project.contractStatus === 'potential' || Boolean(project.isPipelineFuture)),
+        isFrozen: isFrozenProject(project),
+        frozenReason: project.frozenReason || 'postponed',
+        postponedYear: project.postponedYear ?? nextCalendarYear,
+        frozenAt: project.frozenAt || null,
         paymentTermsClient: project.paymentTermsClient ?? 60,
         paymentTermsSuppliers: project.paymentTermsSuppliers ?? 30,
         paymentTermsLease: project.paymentTermsLease ?? 30,
@@ -515,6 +531,10 @@ const ProjectsPage = () => {
         targetMarginPercent: 21,
         contractStatus: isPot ? 'potential' : 'active',
         isPipelineFuture: isPot,
+        isFrozen: false,
+        frozenReason: 'postponed',
+        postponedYear: nextCalendarYear,
+        frozenAt: null,
         paymentTermsClient: 60,
         paymentTermsSuppliers: payDef.suppliersPaymentTermsDays ?? 30,
         paymentTermsLease: defaultVeh?.leasePaymentTerms ?? 0,
@@ -796,7 +816,8 @@ const ProjectsPage = () => {
     // Ricalcola totali di competenza (supporta Multi-Commessa 1-4 clienti)
     const metrics = calculateSingleProjectMetrics(formData);
 
-    const isPot = formData.contractStatus === 'potential' || Boolean(formData.isPipelineFuture);
+    const isFrz = formData.contractStatus === 'frozen' || Boolean(formData.isFrozen);
+    const isPot = !isFrz && (formData.contractStatus === 'potential' || Boolean(formData.isPipelineFuture));
     const hasMulti = Boolean(formData.isMultiClient) && Array.isArray(formData.billingEntities) && formData.billingEntities.length > 1;
     const resolvedClient = hasMulti
       ? (metrics.multiAllocation?.combinedClientLabel || formData.client || 'Multi-Commessa')
@@ -809,8 +830,12 @@ const ProjectsPage = () => {
       costAllocationMode: formData.costAllocationMode || 'equal',
       billingEntities: hasMulti ? metrics.billingEntities : [],
       paymentTermsClient: hasMulti ? metrics.clientDso : formData.paymentTermsClient,
-      contractStatus: isPot ? 'potential' : 'active',
+      contractStatus: isFrz ? 'frozen' : (isPot ? 'potential' : 'active'),
       isPipelineFuture: isPot,
+      isFrozen: isFrz,
+      frozenReason: isFrz ? (formData.frozenReason || 'postponed') : null,
+      postponedYear: isFrz && (formData.frozenReason || 'postponed') === 'postponed' ? (formData.postponedYear || null) : null,
+      frozenAt: isFrz ? (formData.frozenAt || new Date().toISOString()) : null,
       revenueDaily: hasMulti ? metrics.revenueDaily : (Number(formData.revenueDaily) || 0),
       totalCostDaily: metrics.totalCostDaily,
       molDaily: metrics.molDaily,
@@ -824,6 +849,34 @@ const ProjectsPage = () => {
 
     if (editingProject && editingProject.id) {
       storageService.updateProject(editingProject.id, projectDataToSave);
+      if (isFrz) {
+        setWhatIfIncludedIds(prev => {
+          const next = new Set(prev);
+          next.delete(editingProject.id);
+          return next;
+        });
+      }
+      // Sincronizza eventuale simulazione collegata
+      const sims = storageService.getSimulations();
+      const linkedSim = sims.find(s => s.id === editingProject.sourceSimulationId || s.convertedProjectId === editingProject.id);
+      if (linkedSim) {
+        if (isFrz && linkedSim.status !== 'frozen') {
+          storageService.updateSimulation(linkedSim.id, {
+            status: 'frozen',
+            previousStatus: linkedSim.status,
+            frozenReason: projectDataToSave.frozenReason,
+            postponedYear: projectDataToSave.postponedYear,
+            frozenAt: projectDataToSave.frozenAt
+          });
+        } else if (!isFrz && linkedSim.status === 'frozen') {
+          storageService.updateSimulation(linkedSim.id, {
+            status: isPot ? 'in_negotiation' : 'accepted',
+            frozenReason: null,
+            postponedYear: null,
+            frozenAt: null
+          });
+        }
+      }
     } else {
       storageService.addProject(projectDataToSave);
     }
@@ -958,18 +1011,26 @@ const ProjectsPage = () => {
     setProjects(updated);
   };
 
-  // Statistiche scadenze contrattuali & elenco contratti attivi scaduti
+  // Partizione globale: congelate/rinviate sempre separate da attive/stand-by e conteggi
   const isFutureProject = (p) => isPotentialProject(p);
 
-  const expiredProjects = useMemo(() => {
-    return projects.filter(p => !isPotentialProject(p) && getContractValidity(p).isExpired);
+  const frozenProjects = useMemo(() => {
+    return projects.filter(p => isFrozenProject(p));
   }, [projects]);
+
+  const activeAndPipelineProjects = useMemo(() => {
+    return projects.filter(p => !isFrozenProject(p));
+  }, [projects]);
+
+  const expiredProjects = useMemo(() => {
+    return activeAndPipelineProjects.filter(p => !isPotentialProject(p) && getContractValidity(p).isExpired);
+  }, [activeAndPipelineProjects]);
 
   const contractStats = useMemo(() => {
     let active = 0;
     let expiring = 0;
     let expired = 0;
-    projects.forEach(p => {
+    activeAndPipelineProjects.forEach(p => {
       const v = getContractValidity(p);
       if (v.isExpired) expired++;
       else {
@@ -978,7 +1039,7 @@ const ProjectsPage = () => {
       }
     });
     return { active, expiring, expired };
-  }, [projects]);
+  }, [activeAndPipelineProjects]);
 
   // NOTA 5: Scenari Previsionali e What-If ('consolidated' | 'active2026' | 'futureOnly' | 'whatIf')
   const [selectedScenario, setSelectedScenario] = useState('consolidated');
@@ -1055,11 +1116,84 @@ const ProjectsPage = () => {
         ...p,
         contractStatus: 'active',
         isPipelineFuture: false,
+        isFrozen: false,
+        frozenReason: null,
+        postponedYear: null,
+        frozenAt: null,
         code: p.code && p.code.startsWith('SIM-') ? p.code.replace('SIM-', 'PRJ-') : p.code
       };
     });
     storageService.saveProjects(updated);
     setProjects(updated);
+  };
+
+  const handleFreezeProject = (project, reason = 'postponed', postponedYear = nextCalendarYear) => {
+    if (!project) return;
+    const isPostponed = reason === 'postponed';
+    const frozenAt = new Date().toISOString();
+    const targetYear = isPostponed ? postponedYear : null;
+    storageService.updateProject(project.id, {
+      contractStatus: 'frozen',
+      isPipelineFuture: false,
+      isFrozen: true,
+      frozenReason: reason,
+      postponedYear: targetYear,
+      frozenAt
+    });
+    setWhatIfIncludedIds(prev => {
+      const next = new Set(prev);
+      next.delete(project.id);
+      return next;
+    });
+    const sims = storageService.getSimulations();
+    const linkedSim = sims.find(s => s.id === project.sourceSimulationId || s.convertedProjectId === project.id);
+    if (linkedSim && linkedSim.status !== 'frozen') {
+      storageService.updateSimulation(linkedSim.id, {
+        status: 'frozen',
+        previousStatus: linkedSim.status,
+        frozenReason: reason,
+        postponedYear: targetYear,
+        frozenAt
+      });
+    }
+    setFreezeToast({
+      projectId: project.id,
+      projectName: project.name,
+      reason,
+      postponedYear: targetYear
+    });
+    loadData();
+  };
+
+  const handleUnfreezeProject = (project, targetStatus = 'potential') => {
+    if (!project) return;
+    storageService.updateProject(project.id, {
+      contractStatus: targetStatus,
+      isPipelineFuture: targetStatus === 'potential',
+      isFrozen: false,
+      frozenReason: null,
+      postponedYear: null,
+      frozenAt: null
+    });
+    if (targetStatus === 'potential') {
+      setWhatIfIncludedIds(prev => {
+        const next = new Set(prev);
+        next.add(project.id);
+        return next;
+      });
+    }
+    const sims = storageService.getSimulations();
+    const linkedSim = sims.find(s => s.id === project.sourceSimulationId || s.convertedProjectId === project.id);
+    if (linkedSim && linkedSim.status === 'frozen') {
+      storageService.updateSimulation(linkedSim.id, {
+        status: targetStatus === 'active' ? 'accepted' : 'in_negotiation',
+        frozenReason: null,
+        postponedYear: null,
+        frozenAt: null
+      });
+    }
+    setFreezeToast(null);
+    loadData();
   };
 
   const handleToggleWhatIf = (projectId) => {
@@ -1121,15 +1255,15 @@ const ProjectsPage = () => {
     localStorage.setItem('four_whatif_scenarios', JSON.stringify(updated));
   };
 
-  // 1. STATUS QUO: Commesse operative a regime (attive e non scadute)
+  // 1. STATUS QUO: Commesse operative a regime (attive, non congelate e non scadute)
   const statusQuoProjects = useMemo(() => {
-    return projects.filter(p => !isFutureProject(p) && getContractValidity(p).isActive);
-  }, [projects]);
+    return activeAndPipelineProjects.filter(p => !isFutureProject(p) && getContractValidity(p).isActive);
+  }, [activeAndPipelineProjects]);
 
-  // 2. CONTRATTI POTENZIALI: Trattative & Simulazioni
+  // 2. CONTRATTI POTENZIALI: Trattative & Simulazioni (non congelate)
   const allPotentialProjects = useMemo(() => {
-    return projects.filter(p => isFutureProject(p));
-  }, [projects]);
+    return activeAndPipelineProjects.filter(p => isFutureProject(p));
+  }, [activeAndPipelineProjects]);
 
   // Potenziali incluse nella simulazione What-If attiva
   const simulatedPotentialProjects = useMemo(() => {
@@ -1330,20 +1464,29 @@ const ProjectsPage = () => {
 
   // Filtro progetti
   const filteredProjects = projects.filter(p => {
-    // 1. Filtro Scenario Previsionale (Attive 2026 / Nuove Future / Consolidato / What-If)
-    const validity = getContractValidity(p);
-    if (selectedScenario === 'active2026') {
-      if (isFutureProject(p) || validity.isExpired) return false;
-    } else if (selectedScenario === 'futureOnly') {
-      if (!isFutureProject(p)) return false;
-    } else if (selectedScenario === 'whatIf') {
-      if (isFutureProject(p)) {
-        if (!whatIfIncludedIds.has(p.id)) return false;
-      } else if (validity.isExpired && contractFilter !== 'expired') {
-        return false;
+    const isFrz = isFrozenProject(p);
+    // Se il filtro "Congelati / Rinviati" è attivo, mostra SOLO i progetti congelati/rinviati (indipendentemente dallo scenario)
+    if (contractFilter === 'frozen') {
+      if (!isFrz) return false;
+    } else {
+      // Altrimenti esclude sempre congelati/rinviati da elenchi stand-by e conteggi
+      if (isFrz) return false;
+
+      // 1. Filtro Scenario Previsionale (Attive 2026 / Nuove Future / Consolidato / What-If)
+      const validity = getContractValidity(p);
+      if (selectedScenario === 'active2026') {
+        if (isFutureProject(p) || validity.isExpired) return false;
+      } else if (selectedScenario === 'futureOnly') {
+        if (!isFutureProject(p)) return false;
+      } else if (selectedScenario === 'whatIf') {
+        if (isFutureProject(p)) {
+          if (!whatIfIncludedIds.has(p.id)) return false;
+        } else if (validity.isExpired && contractFilter !== 'expired') {
+          return false;
+        }
+      } else if (selectedScenario === 'consolidated') {
+        if (!isFutureProject(p) && validity.isExpired && contractFilter !== 'expired') return false;
       }
-    } else if (selectedScenario === 'consolidated') {
-      if (!isFutureProject(p) && validity.isExpired && contractFilter !== 'expired') return false;
     }
 
     const q = searchQuery.toLowerCase();
@@ -1372,9 +1515,11 @@ const ProjectsPage = () => {
     if (marginFilter === 'negative') matchesMargin = effectiveMolPercent <= 0;
 
     let matchesContract = true;
+    const validity = getContractValidity(p);
     if (contractFilter === 'active2026') matchesContract = validity.isActive && validity.endYear >= 2026;
     if (contractFilter === 'expiring') matchesContract = validity.isExpiringSoon;
     if (contractFilter === 'expired') matchesContract = validity.isExpired;
+    if (contractFilter === 'frozen') matchesContract = isFrz;
 
     return matchesSearch && matchesClient && matchesManagement && matchesMargin && matchesContract;
   });
@@ -1663,6 +1808,52 @@ const ProjectsPage = () => {
           </div>
         )}
 
+        {/* Toast conferma Congelamento / Rinvio con Annulla */}
+        {freezeToast && (
+          <div className="bg-sky-50 border border-sky-300 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-sm text-xs">
+            <div className="flex items-center space-x-2 text-sky-950 font-semibold">
+              <Snowflake className="w-4 h-4 text-sky-600 flex-shrink-0" />
+              <span>
+                <strong>{freezeToast.projectName}</strong> è stato{' '}
+                {freezeToast.reason === 'postponed' ? `rinviato al ${freezeToast.postponedYear}` : 'congelato'}{' '}
+                ed escluso da stand-by, KPI e flussi di cassa.
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setContractFilter('frozen');
+                  setShowProjectsDetailList(true);
+                  setFreezeToast(null);
+                }}
+                className="px-3 py-1 rounded-lg bg-white hover:bg-sky-100 text-sky-900 border border-sky-300 font-bold"
+              >
+                Visualizza congelate
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = projects.find(p => p.id === freezeToast.projectId);
+                  if (target) handleUnfreezeProject(target, 'potential');
+                  else setFreezeToast(null);
+                }}
+                className="px-3 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold"
+              >
+                Annulla
+              </button>
+              <button
+                type="button"
+                onClick={() => setFreezeToast(null)}
+                className="p-1 text-sky-500 hover:text-sky-800"
+                title="Chiudi avviso"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* CRUSCOTTO STRATEGICO DI PORTAFOGLIO UNIFICATO + STRIP KPI SUI FILTRI ATTIVI */}
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
           <div className="p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 bg-gradient-to-r from-slate-50 to-blue-50/40 border-b border-slate-200">
@@ -1676,8 +1867,21 @@ const ProjectsPage = () => {
                     Visione Strategica di Portafoglio • {horizonLabel}
                   </h3>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-cyan-50 text-[#164e87] border border-cyan-200">
-                    {statusQuoProjects.length} Attivi + {allPotentialProjects.length} Trattative{expiredProjects.length > 0 ? ` (+${expiredProjects.length} ${expiredProjects.length === 1 ? 'scaduto' : 'scaduti'})` : ''} = {projects.length}
+                    {statusQuoProjects.length} Attivi + {allPotentialProjects.length} Trattative{expiredProjects.length > 0 ? ` (+${expiredProjects.length} ${expiredProjects.length === 1 ? 'scaduto' : 'scaduti'})` : ''} = {activeAndPipelineProjects.length}
                   </span>
+                  {frozenProjects.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContractFilter('frozen');
+                        setShowProjectsDetailList(true);
+                      }}
+                      className="px-2 py-0.5 rounded-full text-[10px] font-black bg-sky-100 hover:bg-sky-200 text-sky-900 border border-sky-300 transition cursor-pointer"
+                      title="Apri l'elenco delle commesse congelate o rinviate"
+                    >
+                      ❄️ {frozenProjects.length} {frozenProjects.length === 1 ? 'Congelata' : 'Congelate'} (escluse)
+                    </button>
+                  )}
                 </div>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Clicca su una card per filtrare lo scenario • What-If attivo: {simulatedPotentialProjects.length}/{allPotentialProjects.length} trattative incluse
@@ -2057,10 +2261,11 @@ const ProjectsPage = () => {
               onChange={(e) => setContractFilter(e.target.value)}
               className="text-xs font-semibold py-2 px-3 rounded-xl border border-slate-300 bg-white text-slate-700 outline-none cursor-pointer"
             >
-              <option value="all">Tutti i Contratti ({projects.length})</option>
+              <option value="all">Tutti i Contratti ({activeAndPipelineProjects.length})</option>
               <option value="active2026">🟢 Attivi nel 2026 ({contractStats.active})</option>
               <option value="expiring">🟡 In Scadenza (≤ 60gg) ({contractStats.expiring})</option>
               <option value="expired">🔴 Scaduti (&lt; 2026) ({contractStats.expired})</option>
+              <option value="frozen">❄️ Congelati / Rinviati ({frozenProjects.length})</option>
             </select>
 
             <select
@@ -2183,7 +2388,8 @@ const ProjectsPage = () => {
                     const isLowMargin = !isNegative && metrics.molPercent < 15;
                     const assignedVeh = fleet.find(v => v.id === project.vehicleId);
                     const assignedTrailer = trailers.find(t => t.id === project.trailerId);
-                    const isPot = isFutureProject(project);
+                    const isFrz = isFrozenProject(project);
+                    const isPot = !isFrz && isFutureProject(project);
                     const hubName = getProjectOperatingUnit(project, assignedVeh);
                     const isRowExpanded = expandedRowDetailId === project.id;
 
@@ -2196,13 +2402,15 @@ const ProjectsPage = () => {
                         onDrop={(e) => handleDrop(e, project.id)}
                         onClick={() => handleOpenModal(project)}
                         className={`cursor-pointer transition group ${
-                          isPot
-                            ? 'bg-amber-50/20 hover:bg-amber-100/40 border-l-4 border-l-amber-500'
-                            : isNegative
-                              ? 'bg-rose-50/40 hover:bg-rose-100/40'
-                              : isLowMargin
-                                ? 'bg-amber-50/30 hover:bg-amber-100/30'
-                                : 'hover:bg-blue-50/40'
+                          isFrz
+                            ? 'bg-slate-100/75 hover:bg-sky-50/60 border-l-4 border-l-sky-500 opacity-90'
+                            : isPot
+                              ? 'bg-amber-50/20 hover:bg-amber-100/40 border-l-4 border-l-amber-500'
+                              : isNegative
+                                ? 'bg-rose-50/40 hover:bg-rose-100/40'
+                                : isLowMargin
+                                  ? 'bg-amber-50/30 hover:bg-amber-100/30'
+                                  : 'hover:bg-blue-50/40'
                         }`}
                       >
                         {/* Colonna Posizione / Riordino Drag & Drop */}
@@ -2291,7 +2499,35 @@ const ProjectsPage = () => {
                               </span>
                             )}
 
-                            {isPot ? (
+                            {isFrozenProject(project) ? (
+                              <div className="inline-flex items-center space-x-1.5 flex-wrap gap-y-1">
+                                <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 border border-sky-300 flex items-center gap-1">
+                                  {project.frozenReason === 'postponed' ? (
+                                    <>
+                                      <Calendar className="w-3 h-3 text-sky-700" />
+                                      <span>Rinviata al {project.postponedYear || nextCalendarYear}</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Snowflake className="w-3 h-3 text-sky-700" />
+                                      <span>Congelata</span>
+                                    </>
+                                  )}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleUnfreezeProject(project, 'potential');
+                                  }}
+                                  className="inline-flex items-center space-x-1 text-[11px] font-black px-2 py-0.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition"
+                                  title="Riattiva questa commessa riportandola in stand-by / trattativa"
+                                >
+                                  <RotateCw className="w-3 h-3" />
+                                  <span>Riattiva in Trattativa</span>
+                                </button>
+                              </div>
+                            ) : isPot ? (
                               <div className="inline-flex items-center space-x-1.5 flex-wrap gap-y-1">
                                 <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 flex items-center gap-1">
                                   <Sparkles className="w-3 h-3 text-amber-600" />
@@ -2308,6 +2544,18 @@ const ProjectsPage = () => {
                                 >
                                   <CheckCircle2 className="w-3 h-3" />
                                   <span>Converti in Attiva</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleFreezeProject(project, 'postponed', nextCalendarYear);
+                                  }}
+                                  className="inline-flex items-center space-x-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-300 transition"
+                                  title={`Congela o rinvia al ${nextCalendarYear} rimuovendo questa trattativa dallo stand-by e dai conteggi`}
+                                >
+                                  <Snowflake className="w-3 h-3 text-sky-600" />
+                                  <span>Congela / Rinvia {nextCalendarYear}</span>
                                 </button>
                               </div>
                             ) : validity.isExpired ? (
@@ -2657,30 +2905,31 @@ const ProjectsPage = () => {
 
                   {modalTab === 'general' && (
                     <div className="space-y-4">
-                {/* Selettore Natura della Commessa: Attivo (Status Quo) vs Trattativa/Simulazione */}
-                <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-                  <label className="block font-extrabold text-slate-700 uppercase tracking-wider text-[11px] mb-2">
+                {/* Selettore Natura della Commessa: Attivo (Status Quo) vs Trattativa/Simulazione vs Congelata/Rinviata */}
+                <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-3">
+                  <label className="block font-extrabold text-slate-700 uppercase tracking-wider text-[11px]">
                     Natura della Commessa *
                   </label>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <button
                       type="button"
                       onClick={() => setFormData(prev => ({
                         ...prev,
                         contractStatus: 'active',
                         isPipelineFuture: false,
+                        isFrozen: false,
                         code: prev.code && prev.code.startsWith('SIM-') ? prev.code.replace('SIM-', 'PRJ-') : prev.code
                       }))}
                       className={`p-3 rounded-xl border text-left transition flex items-start space-x-2.5 ${
-                        formData.contractStatus !== 'potential'
+                        formData.contractStatus !== 'potential' && formData.contractStatus !== 'frozen'
                           ? 'bg-emerald-50 border-emerald-500 shadow-sm ring-2 ring-emerald-500/20'
                           : 'bg-white border-slate-200 hover:bg-slate-100/60'
                       }`}
                     >
-                      <CheckCircle2 className={`w-5 h-5 mt-0.5 flex-shrink-0 ${formData.contractStatus !== 'potential' ? 'text-emerald-600' : 'text-slate-400'}`} />
+                      <CheckCircle2 className={`w-5 h-5 mt-0.5 flex-shrink-0 ${formData.contractStatus !== 'potential' && formData.contractStatus !== 'frozen' ? 'text-emerald-600' : 'text-slate-400'}`} />
                       <div>
-                        <div className="font-extrabold text-xs text-slate-900">Contratto Attivo (Status Quo)</div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">Commessa operativa a budget con flotta assegnata</div>
+                        <div className="font-extrabold text-xs text-slate-900">Contratto Attivo</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">Operativa a budget con flotta assegnata</div>
                       </div>
                     </button>
 
@@ -2690,6 +2939,7 @@ const ProjectsPage = () => {
                         ...prev,
                         contractStatus: 'potential',
                         isPipelineFuture: true,
+                        isFrozen: false,
                         code: prev.code && prev.code.startsWith('PRJ-') ? prev.code.replace('PRJ-', 'SIM-') : prev.code
                       }))}
                       className={`p-3 rounded-xl border text-left transition flex items-start space-x-2.5 ${
@@ -2700,11 +2950,67 @@ const ProjectsPage = () => {
                     >
                       <Sparkles className={`w-5 h-5 mt-0.5 flex-shrink-0 ${formData.contractStatus === 'potential' ? 'text-amber-600' : 'text-slate-400'}`} />
                       <div>
-                        <div className="font-extrabold text-xs text-slate-900">Trattativa / Simulazione (Potenziale)</div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">Ipotesi commerciale per testare cosa accade al progetto nella sua interezza</div>
+                        <div className="font-extrabold text-xs text-slate-900">Trattativa (Potenziale)</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">In valutazione / stand-by What-If</div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setFormData(prev => ({
+                        ...prev,
+                        contractStatus: 'frozen',
+                        isPipelineFuture: false,
+                        isFrozen: true,
+                        frozenReason: prev.frozenReason || 'postponed',
+                        postponedYear: prev.postponedYear || nextCalendarYear
+                      }))}
+                      className={`p-3 rounded-xl border text-left transition flex items-start space-x-2.5 ${
+                        formData.contractStatus === 'frozen'
+                          ? 'bg-sky-50 border-sky-500 shadow-sm ring-2 ring-sky-500/20'
+                          : 'bg-white border-slate-200 hover:bg-slate-100/60'
+                      }`}
+                    >
+                      <Snowflake className={`w-5 h-5 mt-0.5 flex-shrink-0 ${formData.contractStatus === 'frozen' ? 'text-sky-600' : 'text-slate-400'}`} />
+                      <div>
+                        <div className="font-extrabold text-xs text-slate-900">Congelata / Rinviata</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">Esclusa da stand-by, KPI e cassa</div>
                       </div>
                     </button>
                   </div>
+
+                  {formData.contractStatus === 'frozen' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-sky-50/70 rounded-xl border border-sky-200">
+                      <div>
+                        <label className="block text-[10px] font-bold text-sky-900 mb-1">Motivo Sospensione</label>
+                        <select
+                          value={formData.frozenReason || 'postponed'}
+                          onChange={(e) => setFormData(prev => ({ ...prev, frozenReason: e.target.value }))}
+                          className="w-full px-2.5 py-1.5 border border-sky-300 rounded-lg bg-white text-xs font-bold text-slate-800"
+                        >
+                          <option value="postponed">📅 Rinviata al prossimo anno</option>
+                          <option value="frozen">❄️ Congelata a tempo indeterminato</option>
+                        </select>
+                      </div>
+                      {(formData.frozenReason || 'postponed') === 'postponed' && (
+                        <div>
+                          <label className="block text-[10px] font-bold text-sky-900 mb-1">Anno Target Ripresa</label>
+                          <select
+                            value={formData.postponedYear || nextCalendarYear}
+                            onChange={(e) => setFormData(prev => ({
+                              ...prev,
+                              postponedYear: e.target.value === '' ? null : parseInt(e.target.value, 10)
+                            }))}
+                            className="w-full px-2.5 py-1.5 border border-sky-300 rounded-lg bg-white text-xs font-bold text-slate-800"
+                          >
+                            <option value={nextCalendarYear}>{nextCalendarYear}</option>
+                            <option value={nextCalendarYear + 1}>{nextCalendarYear + 1}</option>
+                            <option value="">Da definire</option>
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
                 {/* Dati Generali & Sistema Multi-Commessa (1-4 Clienti con Costi a Fattor Comune) */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">

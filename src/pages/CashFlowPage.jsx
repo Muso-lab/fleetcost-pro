@@ -4,6 +4,7 @@ import storageService from '../services/storageService';
 import {
   calculateAnnualBudgetAndCashFlow,
   isPotentialProject,
+  isFrozenProject,
   formatEUR,
   formatPercent,
   MONTH_NAMES
@@ -131,15 +132,18 @@ const CashFlowPage = () => {
     }, 500);
   };
 
+  const activePortfolioProjects = useMemo(() => projects.filter(p => !isFrozenProject(p)), [projects]);
+  const frozenProjectsCount = projects.length - activePortfolioProjects.length;
+
   const effectiveProjects = useMemo(() => {
     if (portfolioScope === 'activeOnly') {
-      return projects.filter(p => !isPotentialProject(p));
+      return activePortfolioProjects.filter(p => !isPotentialProject(p));
     }
     if (portfolioScope === 'potentialOnly') {
-      return projects.filter(p => isPotentialProject(p));
+      return activePortfolioProjects.filter(p => isPotentialProject(p));
     }
-    return projects;
-  }, [projects, portfolioScope]);
+    return activePortfolioProjects;
+  }, [activePortfolioProjects, portfolioScope]);
 
   const effectiveInitialCash = portfolioScope === 'potentialOnly' ? 0 : initialCash;
 
@@ -447,13 +451,18 @@ const CashFlowPage = () => {
               </div>
             </div>
           </div>
-          <div className="flex items-center space-x-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="px-3 py-1.5 rounded-xl font-bold bg-slate-100 text-slate-700 border border-slate-200">
               Esercizio {selectedYear}
             </span>
             <span className="px-3 py-1.5 rounded-xl font-bold bg-[#164e87]/10 text-[#164e87] border border-[#164e87]/20">
               {portfolioScope === 'consolidated' ? 'Portfolio Globale' : portfolioScope === 'activeOnly' ? 'Solo Status Quo' : 'Solo Trattative'}
             </span>
+            {frozenProjectsCount > 0 && (
+              <span className="px-3 py-1.5 rounded-xl font-bold bg-sky-50 text-sky-800 border border-sky-200">
+                ❄️ {frozenProjectsCount} {frozenProjectsCount === 1 ? 'congelata esclusa' : 'congelate escluse'}
+              </span>
+            )}
           </div>
         </div>
 
@@ -505,9 +514,9 @@ const CashFlowPage = () => {
                 className="text-xs font-bold py-1.5 px-2.5 rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-[#164e87] shadow-sm text-slate-800"
                 title="Scegli se analizzare tutto il portfolio o solo contratti attivi o solo simulazioni"
               >
-                <option value="consolidated">🌐 Tutto il Portfolio ({projects.length})</option>
-                <option value="activeOnly">🏢 Solo Status Quo ({projects.filter(p => !isPotentialProject(p)).length})</option>
-                <option value="potentialOnly">⚡ Solo Trattative ({projects.filter(p => isPotentialProject(p)).length})</option>
+                <option value="consolidated">🌐 Tutto il Portfolio ({activePortfolioProjects.length})</option>
+                <option value="activeOnly">🏢 Solo Status Quo ({activePortfolioProjects.filter(p => !isPotentialProject(p)).length})</option>
+                <option value="potentialOnly">⚡ Solo Trattative ({activePortfolioProjects.filter(p => isPotentialProject(p)).length})</option>
               </select>
 
               <select

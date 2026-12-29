@@ -10,7 +10,8 @@ import {
   calculateSpecificInsuranceCost,
   calculateTireCostPerKm,
   calculateRefrigerationDailyCost,
-  isRefrigeratedTrailer
+  isRefrigeratedTrailer,
+  isFrozenProject
 } from '../utils/cashFlowCalculations';
 import {
   fetchLiveWeeklyFuelPrices,
@@ -874,19 +875,21 @@ class StorageService {
     projects.unshift(newProject);
     this.saveProjects(projects);
 
-    if (newProject.vehicleId) {
-      this.updateVehicle(
-        newProject.vehicleId,
-        { status: 'assigned', assignedProject: newProject.name },
-        { syncProjects: false }
-      );
-    }
-    if (newProject.trailerId) {
-      this.updateTrailer(
-        newProject.trailerId,
-        { status: 'assigned', assignedProject: newProject.name },
-        { syncProjects: false }
-      );
+    if (!isFrozenProject(newProject)) {
+      if (newProject.vehicleId) {
+        this.updateVehicle(
+          newProject.vehicleId,
+          { status: 'assigned', assignedProject: newProject.name },
+          { syncProjects: false }
+        );
+      }
+      if (newProject.trailerId) {
+        this.updateTrailer(
+          newProject.trailerId,
+          { status: 'assigned', assignedProject: newProject.name },
+          { syncProjects: false }
+        );
+      }
     }
 
     return newProject;
@@ -901,28 +904,32 @@ class StorageService {
       projects[index] = nextProj;
       this.saveProjects(projects);
 
-      // Riallinea stato flotta se è cambiato veicolo o semirimorchio
-      if (prevProj.vehicleId && prevProj.vehicleId !== nextProj.vehicleId) {
-        const otherUsingOld = projects.find(p => p.id !== id && p.vehicleId === prevProj.vehicleId);
-        this.updateVehicle(
-          prevProj.vehicleId,
-          otherUsingOld ? { status: 'assigned', assignedProject: otherUsingOld.name } : { status: 'available', assignedProject: null },
-          { syncProjects: false }
-        );
+      const wasFrozen = isFrozenProject(prevProj);
+      const isNowFrozen = isFrozenProject(nextProj);
+
+      // Riallinea stato flotta ignorando le commesse congelate/rinviate
+      const syncResourceStatus = (resourceId, type) => {
+        if (!resourceId) return;
+        const field = type === 'vehicle' ? 'vehicleId' : 'trailerId';
+        const otherActive = projects.find(p => p.id !== id && !isFrozenProject(p) && p[field] === resourceId);
+        const selfActive = !isNowFrozen && nextProj[field] === resourceId;
+        const nextStatus = (selfActive || otherActive)
+          ? { status: 'assigned', assignedProject: selfActive ? nextProj.name : otherActive.name }
+          : { status: 'available', assignedProject: null };
+        if (type === 'vehicle') {
+          this.updateVehicle(resourceId, nextStatus, { syncProjects: false });
+        } else {
+          this.updateTrailer(resourceId, nextStatus, { syncProjects: false });
+        }
+      };
+
+      const affectedVehicles = new Set([prevProj.vehicleId, nextProj.vehicleId].filter(Boolean));
+      const affectedTrailers = new Set([prevProj.trailerId, nextProj.trailerId].filter(Boolean));
+      if (wasFrozen !== isNowFrozen || prevProj.vehicleId !== nextProj.vehicleId) {
+        affectedVehicles.forEach(vId => syncResourceStatus(vId, 'vehicle'));
       }
-      if (nextProj.vehicleId && nextProj.vehicleId !== prevProj.vehicleId) {
-        this.updateVehicle(nextProj.vehicleId, { status: 'assigned', assignedProject: nextProj.name }, { syncProjects: false });
-      }
-      if (prevProj.trailerId && prevProj.trailerId !== nextProj.trailerId) {
-        const otherUsingOldT = projects.find(p => p.id !== id && p.trailerId === prevProj.trailerId);
-        this.updateTrailer(
-          prevProj.trailerId,
-          otherUsingOldT ? { status: 'assigned', assignedProject: otherUsingOldT.name } : { status: 'available', assignedProject: null },
-          { syncProjects: false }
-        );
-      }
-      if (nextProj.trailerId && nextProj.trailerId !== prevProj.trailerId) {
-        this.updateTrailer(nextProj.trailerId, { status: 'assigned', assignedProject: nextProj.name }, { syncProjects: false });
+      if (wasFrozen !== isNowFrozen || prevProj.trailerId !== nextProj.trailerId) {
+        affectedTrailers.forEach(tId => syncResourceStatus(tId, 'trailer'));
       }
 
       return nextProj;
@@ -937,10 +944,10 @@ class StorageService {
     this.saveProjects(remaining);
 
     if (project) {
-      if (project.vehicleId && !remaining.some(p => p.vehicleId === project.vehicleId)) {
+      if (project.vehicleId && !remaining.some(p => !isFrozenProject(p) && p.vehicleId === project.vehicleId)) {
         this.updateVehicle(project.vehicleId, { status: 'available', assignedProject: null }, { syncProjects: false });
       }
-      if (project.trailerId && !remaining.some(p => p.trailerId === project.trailerId)) {
+      if (project.trailerId && !remaining.some(p => !isFrozenProject(p) && p.trailerId === project.trailerId)) {
         this.updateTrailer(project.trailerId, { status: 'available', assignedProject: null }, { syncProjects: false });
       }
     }
