@@ -590,16 +590,18 @@ const DashboardPage = () => {
         {/* I 4 RIQUADRI ECONOMICI PRINCIPALI RICHIESTI */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {/* 1. FATTURATO TOTALE & MEDIA MENSILE */}
-          <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between hover:border-blue-300 transition">
+          <div className="bg-white p-5 rounded-2xl shadow-sm border border-blue-200/80 border-t-4 border-t-[#164e87] flex flex-col justify-between hover:border-blue-400 transition">
             <div>
               <div className="flex items-center justify-between">
-                <span className="text-xs font-black text-slate-500 uppercase tracking-wider">
+                <span className="text-xs font-black text-[#164e87] uppercase tracking-wider">
                   Fatturato Totale ({selectedYear})
                 </span>
-                <DollarSign className="w-4 h-4 text-[#164e87]" />
+                <span className="p-1.5 bg-blue-100/80 text-[#164e87] rounded-lg">
+                  <DollarSign className="w-4 h-4" />
+                </span>
               </div>
 
-              <div className="text-2xl lg:text-3xl font-black text-slate-900 mt-2">
+              <div className="text-2xl lg:text-3xl font-black text-[#164e87] mt-2">
                 {formatEUR(annualRevenue)}
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
@@ -608,7 +610,7 @@ const DashboardPage = () => {
             </div>
 
             {/* Riquadro Evidente: Media Mensile */}
-            <div className="mt-4 p-2.5 bg-blue-50/70 border border-blue-200/80 rounded-xl space-y-0.5">
+            <div className="mt-4 p-2.5 bg-blue-50/90 border border-blue-200 rounded-xl space-y-0.5">
               <div className="flex items-baseline justify-between">
                 <span className="text-[11px] font-bold text-[#164e87]">Media Mensile:</span>
                 <span className="text-sm font-black text-[#164e87]">{formatEUR(monthlyRevenueAvg)} /m</span>
@@ -621,16 +623,18 @@ const DashboardPage = () => {
           </div>
 
           {/* 2. COSTI TOTALI & MEDIA MENSILE */}
-          <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between hover:border-slate-400 transition">
+          <div className="bg-white p-5 rounded-2xl shadow-sm border border-rose-200/80 border-t-4 border-t-rose-500 flex flex-col justify-between hover:border-rose-400 transition">
             <div>
               <div className="flex items-center justify-between">
-                <span className="text-xs font-black text-slate-500 uppercase tracking-wider">
+                <span className="text-xs font-black text-rose-700 uppercase tracking-wider">
                   Costi Totali ({selectedYear})
                 </span>
-                <Wallet className="w-4 h-4 text-slate-600" />
+                <span className="p-1.5 bg-rose-100/80 text-rose-600 rounded-lg">
+                  <Wallet className="w-4 h-4" />
+                </span>
               </div>
 
-              <div className="text-2xl lg:text-3xl font-black text-slate-900 mt-2">
+              <div className="text-2xl lg:text-3xl font-black text-rose-600 mt-2">
                 {formatEUR(annualCost)}
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
@@ -639,12 +643,12 @@ const DashboardPage = () => {
             </div>
 
             {/* Riquadro Evidente: Media Mensile */}
-            <div className="mt-4 p-2.5 bg-slate-100/90 border border-slate-200 rounded-xl space-y-0.5">
+            <div className="mt-4 p-2.5 bg-rose-50/80 border border-rose-200/90 rounded-xl space-y-0.5">
               <div className="flex items-baseline justify-between">
-                <span className="text-[11px] font-bold text-slate-700">Media Mensile:</span>
-                <span className="text-sm font-black text-slate-800">{formatEUR(monthlyCostAvg)} /m</span>
+                <span className="text-[11px] font-bold text-rose-800">Media Mensile:</span>
+                <span className="text-sm font-black text-rose-700">{formatEUR(monthlyCostAvg)} /m</span>
               </div>
-              <div className="text-[10px] text-slate-500 flex justify-between pt-0.5 border-t border-slate-200/70">
+              <div className="text-[10px] text-slate-500 flex justify-between pt-0.5 border-t border-rose-100">
                 <span>A regime contrattuale:</span>
                 <span className="font-semibold text-slate-700">{formatEUR(regimeCostMonth)}/m</span>
               </div>
@@ -652,13 +656,21 @@ const DashboardPage = () => {
           </div>
 
           {/* 3. M.O.L. COMPLESSIVO & MEDIA MENSILE */}
-          <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between hover:border-emerald-300 transition">
+          <div className={`bg-white p-5 rounded-2xl shadow-sm border border-t-4 flex flex-col justify-between transition ${
+            annualMol >= 0
+              ? 'border-emerald-200/80 border-t-emerald-500 hover:border-emerald-400'
+              : 'border-rose-200/80 border-t-rose-500 hover:border-rose-400'
+          }`}>
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-black text-slate-500 uppercase tracking-wider">
                   M.O.L. Complessivo (EBITDA)
                 </span>
-                <TrendingUp className="w-4 h-4 text-emerald-600" />
+                <span className={`p-1.5 rounded-lg ${
+                  annualMol >= 0 ? 'bg-emerald-100/80 text-emerald-600' : 'bg-rose-100/80 text-rose-600'
+                }`}>
+                  <TrendingUp className="w-4 h-4" />
+                </span>
               </div>
 
               <div className={`text-2xl lg:text-3xl font-black mt-2 ${
@@ -687,13 +699,15 @@ const DashboardPage = () => {
           </div>
 
           {/* 4. MARGINALITÀ PERCENTUALE COMPLESSIVA */}
-          <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between hover:border-teal-300 transition">
+          <div className="bg-white p-5 rounded-2xl shadow-sm border border-teal-200/80 border-t-4 border-t-teal-500 flex flex-col justify-between hover:border-teal-400 transition">
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-black text-slate-500 uppercase tracking-wider">
                   Marginalità % Complessiva
                 </span>
-                <Activity className="w-4 h-4 text-teal-600" />
+                <span className="p-1.5 bg-teal-100/80 text-teal-600 rounded-lg">
+                  <Activity className="w-4 h-4" />
+                </span>
               </div>
 
               <div className="flex items-baseline justify-between mt-2">
@@ -881,7 +895,7 @@ const DashboardPage = () => {
               <div className="mt-3 space-y-1.5 text-xs">
                 <div className="flex justify-between">
                   <span className="text-slate-500">Ricavi Totali:</span>
-                  <span className="font-bold text-slate-900">{formatEUR(model2026.annualRevenue)}</span>
+                  <span className="font-bold text-[#164e87]">{formatEUR(model2026.annualRevenue)}</span>
                 </div>
                 <div className="flex justify-between text-[11px] text-slate-400">
                   <span>Media Mensile:</span>
@@ -889,7 +903,7 @@ const DashboardPage = () => {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Costi Operativi:</span>
-                  <span className="font-medium text-slate-700">{formatEUR(model2026.annualCost)}</span>
+                  <span className="font-bold text-rose-600">{formatEUR(model2026.annualCost)}</span>
                 </div>
                 <div className="flex justify-between pt-1 border-t border-slate-100 font-black">
                   <span className={model2026.annualMol >= 0 ? 'text-emerald-700' : 'text-rose-600'}>M.O.L. Annuo:</span>
@@ -926,7 +940,7 @@ const DashboardPage = () => {
               <div className="mt-3 space-y-1.5 text-xs">
                 <div className="flex justify-between">
                   <span className="text-slate-500">Ricavi Totali:</span>
-                  <span className="font-bold text-slate-900">{formatEUR(model2027.annualRevenue)}</span>
+                  <span className="font-bold text-[#164e87]">{formatEUR(model2027.annualRevenue)}</span>
                 </div>
                 <div className="flex justify-between text-[11px] text-slate-400">
                   <span>Media Mensile:</span>
@@ -934,7 +948,7 @@ const DashboardPage = () => {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Costi Operativi:</span>
-                  <span className="font-medium text-slate-700">{formatEUR(model2027.annualCost)}</span>
+                  <span className="font-bold text-rose-600">{formatEUR(model2027.annualCost)}</span>
                 </div>
                 <div className="flex justify-between pt-1 border-t border-slate-100 font-black">
                   <span className={model2027.annualMol >= 0 ? 'text-teal-700' : 'text-rose-600'}>M.O.L. Annuo:</span>
