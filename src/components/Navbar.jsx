@@ -5,6 +5,7 @@ import {
   Truck,
   Briefcase,
   TrendingUp,
+  Building2,
   Calculator,
   Settings,
   Menu,
@@ -47,6 +48,7 @@ const Navbar = () => {
     { to: '/fleet', label: 'Flotta', icon: Truck },
     { to: '/projects', label: 'Commesse', icon: Briefcase },
     { to: '/cashflow', label: 'Cash Flow', icon: TrendingUp },
+    { to: '/overheads', label: 'Costi Generali', icon: Building2 },
     { to: '/simulation', label: 'Simulatore', icon: Calculator },
     { to: '/settings', label: 'Impostazioni', icon: Settings }
   ];
@@ -108,7 +110,7 @@ const Navbar = () => {
                 <Link
                   key={link.to}
                   to={link.to}
-                  className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap flex-shrink-0 ${
+                  className={`flex items-center space-x-1.5 px-2 xl:px-2.5 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap flex-shrink-0 ${
                     active
                       ? 'bg-[#164e87] text-white shadow-md shadow-blue-950/40 border border-cyan-400/50'
                       : 'text-slate-200 hover:text-white hover:bg-white/10'

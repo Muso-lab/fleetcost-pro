@@ -3,7 +3,7 @@
 
 import { collection, doc, getDoc, getDocs, onSnapshot, setDoc } from 'firebase/firestore';
 import { db, ensureFirebaseSession } from '../config/firebase';
-import { DEFAULT_FLEET, DEFAULT_TRAILERS, DEFAULT_PROJECTS, DEFAULT_SETTINGS } from '../data/initialData';
+import { DEFAULT_FLEET, DEFAULT_TRAILERS, DEFAULT_PROJECTS, DEFAULT_SETTINGS, DEFAULT_OVERHEADS } from '../data/initialData';
 import {
   calculateSingleProjectMetrics,
   calculateDriverDailyCost,
@@ -453,6 +453,13 @@ class StorageService {
           ...(DEFAULT_SETTINGS.paymentTermsDefaults || {}),
           ...(parsed.paymentTermsDefaults || {})
         },
+        companyOverheads: (parsed.companyOverheads && typeof parsed.companyOverheads === 'object' && Array.isArray(parsed.companyOverheads.items))
+          ? {
+              ...DEFAULT_OVERHEADS,
+              ...parsed.companyOverheads,
+              items: parsed.companyOverheads.items
+            }
+          : sanitizeForCloud(DEFAULT_OVERHEADS),
         licenseTypes: mergedLicenses
       };
 
@@ -965,6 +972,8 @@ class StorageService {
         !parsed.refrigerationParams.elettrico ||
         !parsed.accessoryParams ||
         !parsed.paymentTermsDefaults ||
+        !parsed.companyOverheads ||
+        !Array.isArray(parsed.companyOverheads.items) ||
         parsed.tireParameters?.costPerTireTractorElectric === undefined ||
         parsed.treasuryRules?.acciseRecovery?.enabled === true
       ) {
@@ -982,6 +991,40 @@ class StorageService {
     this.notifyListeners({ type: 'data', source: 'local', scopes: ['settings'] });
     this.pushSliceToCloud('settings', settings, true);
     return settings;
+  }
+
+  // --- COSTI GENERALI & MARKETING (salvati in settings.companyOverheads per pieno rispetto firestore.rules) ---
+  getOverheads() {
+    const settings = this.getSettings();
+    const raw = settings?.companyOverheads;
+    if (raw && typeof raw === 'object' && Array.isArray(raw.items)) {
+      return {
+        ...DEFAULT_OVERHEADS,
+        ...raw,
+        items: raw.items
+      };
+    }
+    return sanitizeForCloud(DEFAULT_OVERHEADS);
+  }
+
+  saveOverheads(overheadsConfig) {
+    const currentSettings = this.getSettings();
+    const nextOverheads = {
+      ...DEFAULT_OVERHEADS,
+      ...(overheadsConfig || {}),
+      items: Array.isArray(overheadsConfig?.items) ? overheadsConfig.items : []
+    };
+    const nextSettings = {
+      ...currentSettings,
+      companyOverheads: nextOverheads
+    };
+    this.saveSettings(nextSettings);
+    return nextOverheads;
+  }
+
+  resetOverheadsToDefault() {
+    const clean = sanitizeForCloud(DEFAULT_OVERHEADS);
+    return this.saveOverheads(clean);
   }
 
   /**
@@ -1172,7 +1215,10 @@ class StorageService {
           fleet: Array.isArray(data.fleet) ? data.fleet.length : 0,
           trailers: Array.isArray(data.trailers) ? data.trailers.length : 0,
           projects: Array.isArray(data.projects) ? data.projects.length : 0,
-          simulations: Array.isArray(data.simulations) ? data.simulations.length : 0
+          simulations: Array.isArray(data.simulations) ? data.simulations.length : 0,
+          overheadsItems: Array.isArray(data.settings?.companyOverheads?.items)
+            ? data.settings.companyOverheads.items.length
+            : (Array.isArray(data.overheads?.items) ? data.overheads.items.length : 0)
         }
       };
     } catch (e) {
@@ -1191,9 +1237,19 @@ class StorageService {
       const nextFleet = Array.isArray(data.fleet) ? data.fleet : this.getFleet();
       const nextTrailers = Array.isArray(data.trailers) ? data.trailers : this.getTrailers();
       const nextProjects = Array.isArray(data.projects) ? data.projects : this.getProjects();
-      const nextSettings = (data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings))
+      const mergedBaseSettings = (data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings))
         ? this.mergeDefaultSettings(data.settings)
         : this.getSettings();
+      const nextSettings = (data.overheads && typeof data.overheads === 'object' && Array.isArray(data.overheads.items) && !data.settings?.companyOverheads)
+        ? {
+            ...mergedBaseSettings,
+            companyOverheads: {
+              ...DEFAULT_OVERHEADS,
+              ...data.overheads,
+              items: data.overheads.items
+            }
+          }
+        : mergedBaseSettings;
       const nextSims = Array.isArray(data.simulations) ? data.simulations : this.getSimulations();
 
       localStorage.setItem(STORAGE_KEYS.FLEET, JSON.stringify(nextFleet));

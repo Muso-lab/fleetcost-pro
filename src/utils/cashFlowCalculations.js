@@ -2444,3 +2444,305 @@ export const getProjectOperatingUnit = (project, vehicle = null) => {
   if (text.includes('bologna') || text.includes('interporto') || text.includes('granarolo') || text.includes('camst') || text.includes('decathlon')) return 'Bologna';
   return 'Bologna';
 };
+
+const OVERHEAD_MACRO_META = {
+  governance: { id: 'governance', label: 'Amministratore & Governance', color: '#164e87' },
+  staff: { id: 'staff', label: 'Personale Dipendente di Struttura', color: '#0ea5e9' },
+  structure: { id: 'structure', label: 'Struttura, Utenze, Licenze & Certificazioni', color: '#6366f1' },
+  consulting: { id: 'consulting', label: 'Consulenze Strategiche, Legali & Rimborsi', color: '#8b5cf6' },
+  marketing: { id: 'marketing', label: 'Marketing, Web, Adv & Fiere', color: '#f59e0b' }
+};
+
+/**
+ * Motore di calcolo integrato Costi Generali & Marketing + EBITDA Aziendale Netto + Break-Even + Unit Economics
+ * Integra il M.O.L. Operativo delle commesse (escludendo sempre quelle congelate/rinviate)
+ * con le voci modificabili di struttura aziendale e marketing.
+ */
+export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfig = {}, options = {}) => {
+  const {
+    year = 2026,
+    settings = {},
+    fleet = [],
+    trailers = [],
+    budgetData: providedBudgetData = null,
+    whatIf = null
+  } = options;
+
+  const budgetData = providedBudgetData || calculateAnnualBudgetAndCashFlow(projects, {
+    year,
+    initialCashBalance: Number(settings?.financialDefaults?.initialCashBalance ?? 50000),
+    acciseRecoveryEnabled: Boolean(settings?.treasuryRules?.acciseRecovery?.enabled),
+    fleet,
+    trailers
+  });
+
+  const headcountBase = Math.max(0, Math.round(Number(overheadsConfig?.headcount) || 0));
+  const headcountDelta = Math.round(Number(whatIf?.headcountDelta) || 0);
+  const effectiveHeadcount = Math.max(0, headcountBase + headcountDelta);
+
+  const fixedPctDelta = Number(whatIf?.fixedPctDelta) || 0;
+  const marketingPctDelta = Number(whatIf?.marketingPctDelta) || 0;
+  const revenuePctDelta = Number(whatIf?.revenuePctDelta) || 0;
+
+  const distributionMode = overheadsConfig?.distributionMode === 'scheduled' ? 'scheduled' : 'linear';
+  const taxRatePercent = Math.min(100, Math.max(0, Number(overheadsConfig?.taxRatePercent ?? 27.9) || 0));
+  const amortizationAnnual = Math.max(0, Number(overheadsConfig?.amortizationAnnual) || 0);
+
+  const rawItems = Array.isArray(overheadsConfig?.items) ? overheadsConfig.items : [];
+
+  const monthlyFixed = Array(12).fill(0);
+  const monthlyMarketing = Array(12).fill(0);
+  const macroMap = {};
+  Object.values(OVERHEAD_MACRO_META).forEach((m) => {
+    macroMap[m.id] = { ...m, amount: 0, count: 0 };
+  });
+
+  let fixedAnnual = 0;
+  let marketingAnnual = 0;
+  let activeItemsCount = 0;
+  let disabledItemsCount = 0;
+  let activeStaffItemsCount = 0;
+
+  const computedItems = rawItems.map((item) => {
+    const section = item.section === 'marketing' ? 'marketing' : 'fixed';
+    const macroId = OVERHEAD_MACRO_META[item.macroCategory] ? item.macroCategory : (section === 'marketing' ? 'marketing' : 'structure');
+    const scaleByWorkers = Boolean(item.scaleByWorkers);
+    const effectiveUnits = scaleByWorkers ? effectiveHeadcount : Math.max(0, Number(item.units) || 0);
+    const unitCost = Math.max(0, Number(item.unitCost) || 0);
+    const occurrences = Math.min(12, Math.max(0, Math.round(Number(item.occurrences) || 0)));
+    const startMonth = Math.min(12, Math.max(1, Math.round(Number(item.startMonth) || 1)));
+    const enabled = item.enabled !== false;
+
+    const sectionMultiplier = section === 'marketing'
+      ? Math.max(0, 1 + marketingPctDelta / 100)
+      : Math.max(0, 1 + fixedPctDelta / 100);
+
+    const rawAnnual = Math.round(effectiveUnits * unitCost * occurrences * sectionMultiplier * 100) / 100;
+    const annualAmount = enabled ? rawAnnual : 0;
+    const monthlyAvg = annualAmount / 12;
+
+    const monthlyAmounts = Array(12).fill(0);
+    if (annualAmount > 0) {
+      if (distributionMode === 'linear') {
+        const perMonth = annualAmount / 12;
+        for (let m = 0; m < 12; m++) {
+          monthlyAmounts[m] = perMonth;
+        }
+      } else {
+        const startIdx = startMonth - 1;
+        if (occurrences >= 12) {
+          const perMonth = annualAmount / 12;
+          for (let m = 0; m < 12; m++) {
+            monthlyAmounts[m] = perMonth;
+          }
+        } else if (occurrences === 1) {
+          monthlyAmounts[startIdx] = annualAmount;
+        } else if (occurrences === 4) {
+          const perQuarter = annualAmount / 4;
+          for (let q = 0; q < 4; q++) {
+            monthlyAmounts[(startIdx + q * 3) % 12] += perQuarter;
+          }
+        } else if (occurrences > 0) {
+          const clampedStart = startIdx + occurrences > 12 ? 12 - occurrences : startIdx;
+          const perOcc = annualAmount / occurrences;
+          for (let k = 0; k < occurrences; k++) {
+            monthlyAmounts[clampedStart + k] += perOcc;
+          }
+        }
+      }
+    }
+
+    if (enabled) {
+      activeItemsCount++;
+      if (section === 'marketing') {
+        marketingAnnual += annualAmount;
+      } else {
+        fixedAnnual += annualAmount;
+      }
+      if (macroId === 'staff' && annualAmount > 0) {
+        activeStaffItemsCount += Math.round(effectiveUnits);
+      }
+      macroMap[macroId].amount += annualAmount;
+      macroMap[macroId].count += 1;
+
+      for (let m = 0; m < 12; m++) {
+        if (section === 'marketing') {
+          monthlyMarketing[m] += monthlyAmounts[m];
+        } else {
+          monthlyFixed[m] += monthlyAmounts[m];
+        }
+      }
+    } else {
+      disabledItemsCount++;
+    }
+
+    return {
+      ...item,
+      section,
+      macroCategory: macroId,
+      scaleByWorkers,
+      effectiveUnits,
+      unitCost,
+      occurrences,
+      startMonth,
+      enabled,
+      rawAnnual,
+      annualAmount,
+      monthlyAvg,
+      monthlyAmounts
+    };
+  });
+
+  fixedAnnual = Math.round(fixedAnnual * 100) / 100;
+  marketingAnnual = Math.round(marketingAnnual * 100) / 100;
+  const totalOverheadsAnnual = Math.round((fixedAnnual + marketingAnnual) * 100) / 100;
+  const totalOverheadsMonthlyAvg = totalOverheadsAnnual / 12;
+
+  const byMacroCategory = Object.values(macroMap)
+    .map((m) => ({
+      ...m,
+      amount: Math.round(m.amount * 100) / 100,
+      sharePercent: totalOverheadsAnnual > 0 ? (m.amount / totalOverheadsAnnual) * 100 : 0
+    }))
+    .filter((m) => m.amount > 0)
+    .sort((a, b) => b.amount - a.amount);
+
+  // Integrazione con il Conto Economico Operativo delle Commesse
+  const revenueFactor = Math.max(0, 1 + revenuePctDelta / 100);
+  const baseAnnualRevenue = Number(budgetData?.annualRevenue) || 0;
+  const annualOperationalCost = Number(budgetData?.annualCost) || 0;
+  const annualRevenue = baseAnnualRevenue * revenueFactor;
+  const operationalMol = annualRevenue - annualOperationalCost;
+  const operationalMolPercent = annualRevenue > 0 ? (operationalMol / annualRevenue) * 100 : 0;
+
+  const overheadsIncidencePercent = annualRevenue > 0 ? (totalOverheadsAnnual / annualRevenue) * 100 : 0;
+  const companyEbitda = operationalMol - totalOverheadsAnnual;
+  const companyEbitdaPercent = annualRevenue > 0 ? (companyEbitda / annualRevenue) * 100 : 0;
+
+  const ebit = companyEbitda - amortizationAnnual;
+  const estimatedTaxes = ebit > 0 ? ebit * (taxRatePercent / 100) : 0;
+  const estimatedNetIncome = ebit - estimatedTaxes;
+  const netIncomePercent = annualRevenue > 0 ? (estimatedNetIncome / annualRevenue) * 100 : 0;
+
+  // Break-Even Point Aziendale & Margine di Sicurezza
+  const breakEvenRevenue = operationalMolPercent > 0
+    ? totalOverheadsAnnual / (operationalMolPercent / 100)
+    : null;
+  const safetyMarginEuro = breakEvenRevenue !== null ? annualRevenue - breakEvenRevenue : null;
+  const safetyMarginPercent = (annualRevenue > 0 && breakEvenRevenue !== null)
+    ? ((annualRevenue - breakEvenRevenue) / annualRevenue) * 100
+    : null;
+  const overheadCoverageRatio = totalOverheadsAnnual > 0
+    ? operationalMol / totalOverheadsAnnual
+    : null;
+
+  // Conteggio commesse/mezzi/autisti attivi nell'esercizio (escludendo sempre commesse congelate)
+  const rolloverPreviousYearBudget = year > 2026;
+  const activeProjectsList = (projects || []).filter((p) => {
+    if (!p || isFrozenProject(p)) return false;
+    for (let m = 0; m < 12; m++) {
+      if (isProjectActiveInMonth(p, m, year, { rolloverPreviousYearBudget })) return true;
+    }
+    return false;
+  });
+
+  const activeProjectsInYear = activeProjectsList.length;
+  const uniqueVehicleIds = new Set();
+  let estimatedDriversCount = 0;
+
+  activeProjectsList.forEach((p) => {
+    if (p.vehicleId) {
+      uniqueVehicleIds.add(p.vehicleId);
+    }
+    if ((p.managementType || 'D') === 'D') {
+      estimatedDriversCount += p.driverShiftType === '2_turni' ? 2 : 1;
+    }
+  });
+
+  const uniqueVehiclesCount = uniqueVehicleIds.size;
+  const suggestedHeadcount = estimatedDriversCount + activeStaffItemsCount;
+  const activeKmInYear = Number(budgetData?.activeKmInYear) || 0;
+
+  const overheadPerProjectMonthly = activeProjectsInYear > 0 ? totalOverheadsMonthlyAvg / activeProjectsInYear : 0;
+  const overheadPerVehicleMonthly = uniqueVehiclesCount > 0 ? totalOverheadsMonthlyAvg / uniqueVehiclesCount : 0;
+  const overheadPerKm = activeKmInYear > 0 ? totalOverheadsAnnual / activeKmInYear : 0;
+
+  // Serie mensile integrata (12 mesi)
+  let cumulativeEbitda = 0;
+  const monthlySeries = (budgetData?.monthlyCashFlow || []).map((row, m) => {
+    const mRev = (Number(row.revenue) || 0) * revenueFactor;
+    const mOpCost = Number(row.cost) || 0;
+    const mOpMol = mRev - mOpCost;
+    const mFixed = Math.round((monthlyFixed[m] || 0) * 100) / 100;
+    const mMarketing = Math.round((monthlyMarketing[m] || 0) * 100) / 100;
+    const mOverheads = Math.round((mFixed + mMarketing) * 100) / 100;
+    const mCompanyEbitda = mOpMol - mOverheads;
+    cumulativeEbitda += mCompanyEbitda;
+
+    return {
+      monthIndex: m,
+      monthName: row.monthName || MONTH_NAMES[m],
+      shortName: row.shortName || MONTH_SHORT_NAMES[m],
+      revenue: mRev,
+      operationalCost: mOpCost,
+      operationalMol: mOpMol,
+      fixedOverheads: mFixed,
+      marketingOverheads: mMarketing,
+      totalOverheads: mOverheads,
+      companyEbitda: mCompanyEbitda,
+      cumulativeEbitda
+    };
+  });
+
+  const operationalFinalCash = Number(budgetData?.finalCashBalance) || 0;
+  const netFinalCashAfterOverheads = operationalFinalCash - totalOverheadsAnnual;
+
+  return {
+    year,
+    distributionMode,
+    effectiveHeadcount,
+    headcountBase,
+    taxRatePercent,
+    amortizationAnnual,
+    items: computedItems,
+    activeItemsCount,
+    disabledItemsCount,
+    fixedAnnual,
+    marketingAnnual,
+    totalOverheadsAnnual,
+    totalOverheadsMonthlyAvg,
+    byMacroCategory,
+    // Conto Economico Aziendale Integrato
+    annualRevenue,
+    baseAnnualRevenue,
+    annualOperationalCost,
+    operationalMol,
+    operationalMolPercent,
+    overheadsIncidencePercent,
+    companyEbitda,
+    companyEbitdaPercent,
+    ebit,
+    estimatedTaxes,
+    estimatedNetIncome,
+    netIncomePercent,
+    // Break-Even & Unit Economics
+    breakEvenRevenue,
+    safetyMarginEuro,
+    safetyMarginPercent,
+    overheadCoverageRatio,
+    activeProjectsInYear,
+    uniqueVehiclesCount,
+    estimatedDriversCount,
+    activeStaffItemsCount,
+    suggestedHeadcount,
+    activeKmInYear,
+    overheadPerProjectMonthly,
+    overheadPerVehicleMonthly,
+    overheadPerKm,
+    // Serie Mensile
+    monthlySeries,
+    // Impatto Cassa
+    operationalFinalCash,
+    netFinalCashAfterOverheads
+  };
+};

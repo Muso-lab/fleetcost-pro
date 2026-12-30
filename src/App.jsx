@@ -6,6 +6,7 @@ import DashboardPage from './pages/DashboardPage';
 import FleetPage from './pages/FleetPage';
 import ProjectsPage from './pages/ProjectsPage';
 import CashFlowPage from './pages/CashFlowPage';
+import OverheadsPage from './pages/OverheadsPage';
 import SimulationPage from './pages/SimulationPage';
 import SettingsPage from './pages/SettingsPage';
 
@@ -73,6 +74,16 @@ function AppContent() {
             element={
               <PrivateRoute>
                 <CashFlowPage />
+              </PrivateRoute>
+            }
+          />
+
+          {/* Costi Generali & EBITDA Aziendale */}
+          <Route
+            path="/overheads"
+            element={
+              <PrivateRoute>
+                <OverheadsPage />
               </PrivateRoute>
             }
           />
