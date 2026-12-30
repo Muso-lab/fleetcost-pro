@@ -453,13 +453,7 @@ class StorageService {
           ...(DEFAULT_SETTINGS.paymentTermsDefaults || {}),
           ...(parsed.paymentTermsDefaults || {})
         },
-        companyOverheads: (parsed.companyOverheads && typeof parsed.companyOverheads === 'object' && Array.isArray(parsed.companyOverheads.items))
-          ? {
-              ...DEFAULT_OVERHEADS,
-              ...parsed.companyOverheads,
-              items: parsed.companyOverheads.items
-            }
-          : sanitizeForCloud(DEFAULT_OVERHEADS),
+        companyOverheads: this.migrateOverheadsConfig(parsed.companyOverheads),
         licenseTypes: mergedLicenses
       };
 
@@ -974,6 +968,7 @@ class StorageService {
         !parsed.paymentTermsDefaults ||
         !parsed.companyOverheads ||
         !Array.isArray(parsed.companyOverheads.items) ||
+        Number(parsed.companyOverheads.schemaVersion || 1) < 2 ||
         parsed.tireParameters?.costPerTireTractorElectric === undefined ||
         parsed.treasuryRules?.acciseRecovery?.enabled === true
       ) {
@@ -993,18 +988,64 @@ class StorageService {
     return settings;
   }
 
+  migrateOverheadsConfig(raw) {
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) {
+      return sanitizeForCloud(DEFAULT_OVERHEADS);
+    }
+
+    const version = Number(raw.schemaVersion || 1);
+    let items = raw.items.map((item) => ({
+      ...item,
+      revenuePercent: Number(item.revenuePercent) || 0
+    }));
+
+    if (version < 2) {
+      items = items.map((item) => {
+        if (item.id === 'ov_amministratore' && Number(item.unitCost) === 2500 && !Number(item.revenuePercent)) {
+          return {
+            ...item,
+            unitCost: 500,
+            occurrences: 12,
+            revenuePercent: 1,
+            notes: '500 €/mese fisso + 1% del fatturato'
+          };
+        }
+        return item;
+      });
+
+      const hasSviluppoCommerciale = items.some(
+        (i) => i.id === 'ov_sviluppo_commerciale' || (i.name || '').toLowerCase().includes('sviluppo commerciale')
+      );
+      if (!hasSviluppoCommerciale) {
+        items.push({
+          id: 'ov_sviluppo_commerciale',
+          name: 'Sviluppo commerciale',
+          section: 'marketing',
+          macroCategory: 'marketing',
+          units: 1,
+          scaleByWorkers: false,
+          unitCost: 0,
+          occurrences: 12,
+          startMonth: 1,
+          revenuePercent: 1,
+          enabled: true,
+          notes: '1% del fatturato operativo'
+        });
+      }
+    }
+
+    return {
+      ...DEFAULT_OVERHEADS,
+      ...raw,
+      schemaVersion: 2,
+      items
+    };
+  }
+
   // --- COSTI GENERALI & MARKETING (salvati in settings.companyOverheads per pieno rispetto firestore.rules) ---
   getOverheads() {
     const settings = this.getSettings();
-    const raw = settings?.companyOverheads;
-    if (raw && typeof raw === 'object' && Array.isArray(raw.items)) {
-      return {
-        ...DEFAULT_OVERHEADS,
-        ...raw,
-        items: raw.items
-      };
-    }
-    return sanitizeForCloud(DEFAULT_OVERHEADS);
+    return this.migrateOverheadsConfig(settings?.companyOverheads);
   }
 
   saveOverheads(overheadsConfig) {
@@ -1012,7 +1053,10 @@ class StorageService {
     const nextOverheads = {
       ...DEFAULT_OVERHEADS,
       ...(overheadsConfig || {}),
-      items: Array.isArray(overheadsConfig?.items) ? overheadsConfig.items : []
+      schemaVersion: 2,
+      items: Array.isArray(overheadsConfig?.items)
+        ? overheadsConfig.items.map((item) => ({ ...item, revenuePercent: Number(item.revenuePercent) || 0 }))
+        : []
     };
     const nextSettings = {
       ...currentSettings,
@@ -1243,11 +1287,7 @@ class StorageService {
       const nextSettings = (data.overheads && typeof data.overheads === 'object' && Array.isArray(data.overheads.items) && !data.settings?.companyOverheads)
         ? {
             ...mergedBaseSettings,
-            companyOverheads: {
-              ...DEFAULT_OVERHEADS,
-              ...data.overheads,
-              items: data.overheads.items
-            }
+            companyOverheads: this.migrateOverheadsConfig(data.overheads)
           }
         : mergedBaseSettings;
       const nextSims = Array.isArray(data.simulations) ? data.simulations : this.getSimulations();

@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import * as XLSX from 'xlsx';
 import storageService from '../services/storageService';
+import { exportMonthlyFinancialExcel } from '../utils/excelExport';
 import { OVERHEAD_MACRO_CATEGORIES } from '../data/initialData';
 import {
   MONTH_SHORT_NAMES,
@@ -259,6 +259,7 @@ const OverheadsPage = () => {
       unitCost: 0,
       occurrences: 12,
       startMonth: 1,
+      revenuePercent: 0,
       enabled: true,
       notes: ''
     };
@@ -279,7 +280,7 @@ const OverheadsPage = () => {
   };
 
   const handleResetToExcel = () => {
-    if (!confirm('Ripristinare tutte le voci dei Costi Generali e Marketing al modello Excel iniziale (405.240,00 €/anno)?\nLe commesse, la flotta e le altre impostazioni non saranno modificate.')) {
+    if (!confirm('Ripristinare tutte le voci dei Costi Generali e Marketing al modello aggiornato (381.240,00 €/anno fissi + 2% del fatturato: 1% Amministratore + 1% Sviluppo Commerciale)?\nLe commesse, la flotta e le altre impostazioni non saranno modificate.')) {
       return;
     }
     const clean = storageService.resetOverheadsToDefault();
@@ -308,71 +309,13 @@ const OverheadsPage = () => {
   };
 
   const handleExportExcel = () => {
-    const wb = XLSX.utils.book_new();
-
-    const scopeLabel = portfolioScope === 'activeOnly'
-      ? 'Solo Status Quo'
-      : portfolioScope === 'potentialOnly'
-        ? 'Solo Trattative'
-        : 'Tutto il Portfolio';
-
-    const pnlRows = [
-      ['ANALISI COSTI GENERALI & EBITDA AZIENDALE - FOUR SUSTAINABLE LOGISTICS'],
-      ['Esercizio', selectedYear, 'Perimetro', scopeLabel],
-      ['Distribuzione mensile', analysis.distributionMode === 'linear' ? 'Lineare (/12)' : 'Per scadenza / competenza'],
-      ['Nr. Lavoratori applicato', analysis.effectiveHeadcount, 'Scenario What-If attivo', isWhatIfActive ? 'SÌ' : 'NO'],
-      [],
-      ['VOCE CONTO ECONOMICO', 'ANNUO (€)', 'MEDIA MENSILE (€)', '% SU FATTURATO'],
-      ['Fatturato Operativo', +analysis.annualRevenue.toFixed(2), +(analysis.annualRevenue / 12).toFixed(2), 100],
-      ['Costi Operativi Commesse', +analysis.annualOperationalCost.toFixed(2), +(analysis.annualOperationalCost / 12).toFixed(2), +(analysis.annualRevenue > 0 ? (analysis.annualOperationalCost / analysis.annualRevenue) * 100 : 0).toFixed(2)],
-      ['M.O.L. Operativo Commesse', +analysis.operationalMol.toFixed(2), +(analysis.operationalMol / 12).toFixed(2), +analysis.operationalMolPercent.toFixed(2)],
-      ['Costi Fissi & Struttura', +analysis.fixedAnnual.toFixed(2), +(analysis.fixedAnnual / 12).toFixed(2), +(analysis.annualRevenue > 0 ? (analysis.fixedAnnual / analysis.annualRevenue) * 100 : 0).toFixed(2)],
-      ['Spese di Marketing', +analysis.marketingAnnual.toFixed(2), +(analysis.marketingAnnual / 12).toFixed(2), +(analysis.annualRevenue > 0 ? (analysis.marketingAnnual / analysis.annualRevenue) * 100 : 0).toFixed(2)],
-      ['Totale Costi Generali & Marketing', +analysis.totalOverheadsAnnual.toFixed(2), +analysis.totalOverheadsMonthlyAvg.toFixed(2), +analysis.overheadsIncidencePercent.toFixed(2)],
-      ['EBITDA Aziendale Netto', +analysis.companyEbitda.toFixed(2), +(analysis.companyEbitda / 12).toFixed(2), +analysis.companyEbitdaPercent.toFixed(2)],
-      ['Ammortamenti / Oneri Extra', +analysis.amortizationAnnual.toFixed(2), +(analysis.amortizationAnnual / 12).toFixed(2), ''],
-      ['EBIT (Risultato Operativo Netto)', +analysis.ebit.toFixed(2), +(analysis.ebit / 12).toFixed(2), ''],
-      [`Imposte Stimate (${analysis.taxRatePercent}%)`, +analysis.estimatedTaxes.toFixed(2), +(analysis.estimatedTaxes / 12).toFixed(2), ''],
-      ['Utile Netto Stimato', +analysis.estimatedNetIncome.toFixed(2), +(analysis.estimatedNetIncome / 12).toFixed(2), +analysis.netIncomePercent.toFixed(2)],
-      [],
-      ['INDICI DI SOSTENIBILITÀ & RIBALTAMENTO'],
-      ['Fatturato di Break-Even (€/anno)', analysis.breakEvenRevenue !== null ? +analysis.breakEvenRevenue.toFixed(2) : 'N/A'],
-      ['Margine di Sicurezza (€/anno)', analysis.safetyMarginEuro !== null ? +analysis.safetyMarginEuro.toFixed(2) : 'N/A'],
-      ['Margine di Sicurezza (%)', analysis.safetyMarginPercent !== null ? +analysis.safetyMarginPercent.toFixed(2) : 'N/A'],
-      ['Copertura Struttura (MOL / Costi Gen.)', analysis.overheadCoverageRatio !== null ? +analysis.overheadCoverageRatio.toFixed(2) : 'N/A'],
-      ['Costo Generali per Commessa Attiva (€/mese)', +analysis.overheadPerProjectMonthly.toFixed(2)],
-      ['Costo Generali per Mezzo Impegnato (€/mese)', +analysis.overheadPerVehicleMonthly.toFixed(2)],
-      ['Costo Generali per Km (€/km)', +analysis.overheadPerKm.toFixed(4)]
-    ];
-
-    const wsPnl = XLSX.utils.aoa_to_sheet(pnlRows);
-    wsPnl['!cols'] = [{ wch: 42 }, { wch: 18 }, { wch: 20 }, { wch: 18 }];
-    XLSX.utils.book_append_sheet(wb, wsPnl, 'Conto Economico & KPI');
-
-    const catLabelMap = Object.fromEntries(OVERHEAD_MACRO_CATEGORIES.map(c => [c.id, c.label]));
-    const detailRows = analysis.items.map((item) => ({
-      Sezione: item.section === 'marketing' ? 'Marketing' : 'Costi Fissi',
-      Stato: item.enabled ? 'Attiva' : 'Disattivata',
-      Descrizione: item.name,
-      'Macro Categoria': catLabelMap[item.macroCategory] || item.macroCategory,
-      'Scala su Lavoratori': item.scaleByWorkers ? 'SÌ' : 'NO',
-      'Unità Effettive': item.effectiveUnits,
-      'Costo Unitario (€)': +item.unitCost.toFixed(2),
-      'Ricorrenze/Anno': item.occurrences,
-      'Mese Avvio': MONTH_SHORT_NAMES[item.startMonth - 1] || 'Gen',
-      'Totale Annuo (€)': +item.annualAmount.toFixed(2),
-      'Media Mensile (€)': +item.monthlyAvg.toFixed(2),
-      Note: item.notes || ''
-    }));
-    const wsDetail = XLSX.utils.json_to_sheet(detailRows);
-    wsDetail['!cols'] = [
-      { wch: 12 }, { wch: 12 }, { wch: 44 }, { wch: 36 },
-      { wch: 18 }, { wch: 14 }, { wch: 16 }, { wch: 15 },
-      { wch: 12 }, { wch: 16 }, { wch: 16 }, { wch: 36 }
-    ];
-    XLSX.utils.book_append_sheet(wb, wsDetail, 'Dettaglio Costi Generali');
-
-    XLSX.writeFile(wb, `FOUR_Costi_Generali_EBITDA_${selectedYear}.xlsx`);
+    exportMonthlyFinancialExcel({
+      year: selectedYear,
+      portfolioScope,
+      budgetData,
+      overheadsAnalysis: analysis,
+      filePrefix: 'FOUR_Riepilogo_Mensilizzato'
+    });
   };
 
   // --- FILTRO TABELLE ---
@@ -435,25 +378,26 @@ const OverheadsPage = () => {
       </div>
 
       <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse min-w-[940px]">
+        <table className="w-full text-left border-collapse min-w-[1030px]">
           <thead>
             <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
               <th className="py-2.5 px-3 w-10 text-center">On</th>
-              <th className="py-2.5 px-2 min-w-[240px]">Voce di Costo &amp; Note</th>
-              <th className="py-2.5 px-2 w-[180px]">Macro-Categoria</th>
-              <th className="py-2.5 px-2 w-[112px] text-center">Unità / Lav.</th>
-              <th className="py-2.5 px-2 w-[118px] text-right">Costo Unit. (€)</th>
-              <th className="py-2.5 px-2 w-[82px] text-center">Ricorr.</th>
-              <th className="py-2.5 px-2 w-[86px] text-center">Avvio</th>
+              <th className="py-2.5 px-2 min-w-[230px]">Voce di Costo &amp; Note</th>
+              <th className="py-2.5 px-2 w-[170px]">Macro-Categoria</th>
+              <th className="py-2.5 px-2 w-[108px] text-center">Unità / Lav.</th>
+              <th className="py-2.5 px-2 w-[112px] text-right">Costo Unit. (€)</th>
+              <th className="py-2.5 px-2 w-[82px] text-center">% Fatt.</th>
+              <th className="py-2.5 px-2 w-[78px] text-center">Ricorr.</th>
+              <th className="py-2.5 px-2 w-[84px] text-center">Avvio</th>
               <th className="py-2.5 px-2 w-[122px] text-right">Annuo (€)</th>
-              <th className="py-2.5 px-2 w-[108px] text-right">Media/m (€)</th>
+              <th className="py-2.5 px-2 w-[104px] text-right">Media/m (€)</th>
               <th className="py-2.5 px-3 w-10 text-center"></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-xs">
             {itemsList.length === 0 ? (
               <tr>
-                <td colSpan={10} className="py-8 text-center text-slate-400">
+                <td colSpan={11} className="py-8 text-center text-slate-400">
                   Nessuna voce trovata con i filtri correnti.
                 </td>
               </tr>
@@ -551,6 +495,23 @@ const OverheadsPage = () => {
                       <input
                         type="number"
                         min="0"
+                        max="50"
+                        step="0.1"
+                        value={rawItem.revenuePercent ?? 0}
+                        onChange={(e) => handleUpdateItem(item.id, { revenuePercent: Math.max(0, Number(e.target.value) || 0) })}
+                        onBlur={() => flushSave()}
+                        className={`w-16 px-1.5 py-1 rounded-lg border text-center font-bold outline-none ${
+                          (item.revenuePercent || 0) > 0
+                            ? 'border-amber-300 bg-amber-50 text-amber-800 focus:border-amber-500'
+                            : 'border-slate-200 bg-white text-slate-500 focus:border-[#164e87]'
+                        }`}
+                        title="Quota variabile in % del fatturato operativo (si somma alla parte fissa)"
+                      />
+                    </td>
+                    <td className="py-2 px-2 text-center">
+                      <input
+                        type="number"
+                        min="0"
                         max="12"
                         step="1"
                         value={rawItem.occurrences}
@@ -580,7 +541,16 @@ const OverheadsPage = () => {
                       </select>
                     </td>
                     <td className="py-2 px-2 text-right font-extrabold text-slate-900 whitespace-nowrap">
-                      {item.enabled ? formatEUR(item.annualAmount) : (
+                      {item.enabled ? (
+                        <div>
+                          <div>{formatEUR(item.annualAmount)}</div>
+                          {(item.revenuePercent || 0) > 0 && (
+                            <div className="text-[10px] font-bold text-amber-700">
+                              +{item.revenuePercent}% fatt. ({formatCompactEUR(item.variableAmount)})
+                            </div>
+                          )}
+                        </div>
+                      ) : (
                         <span className="text-slate-400 line-through font-medium">{formatEUR(item.rawAnnual)}</span>
                       )}
                     </td>
@@ -604,7 +574,7 @@ const OverheadsPage = () => {
           </tbody>
           <tfoot>
             <tr className="bg-slate-100/80 border-t-2 border-slate-200 text-xs font-extrabold text-slate-900">
-              <td colSpan={7} className="py-2.5 px-3 text-right uppercase tracking-wider text-[11px] text-slate-600">
+              <td colSpan={8} className="py-2.5 px-3 text-right uppercase tracking-wider text-[11px] text-slate-600">
                 Subtotale {title} ({itemsList.filter(i => i.enabled).length} voci attive)
               </td>
               <td className="py-2.5 px-2 text-right whitespace-nowrap">
@@ -768,8 +738,13 @@ const OverheadsPage = () => {
           <div className="mt-2 text-2xl font-extrabold text-indigo-700">
             {formatEUR(analysis.totalOverheadsAnnual)}
           </div>
-          <div className="mt-2 text-[11px] text-slate-600 flex items-center justify-between">
-            <span>Fissi: <strong>{formatCompactEUR(analysis.fixedAnnual)}</strong> • Mkt: <strong>{formatCompactEUR(analysis.marketingAnnual)}</strong></span>
+          <div className="mt-2 text-[11px] text-slate-600 flex items-center justify-between gap-1">
+            <span>
+              Fissi: <strong>{formatCompactEUR(analysis.fixedComponentAnnual)}</strong>
+              {analysis.totalVariableRevenuePercent > 0 && (
+                <> • Var ({analysis.totalVariableRevenuePercent}%): <strong className="text-amber-700">{formatCompactEUR(analysis.variableOverheadsAnnual)}</strong></>
+              )}
+            </span>
             <span className="font-bold text-indigo-700">{formatPercent(analysis.overheadsIncidencePercent)} ric.</span>
           </div>
           <div className="mt-1 text-[11px] text-slate-500 flex items-center justify-between">
@@ -1227,8 +1202,8 @@ const OverheadsPage = () => {
         analysis.marketingAnnual,
         'bg-amber-100 text-amber-700',
         Megaphone,
-        'Spese di Marketing & Comunicazione',
-        'Agenzia grafica, sito web, promozione, advertising, fiere e materiali'
+        'Spese di Marketing & Sviluppo Commerciale',
+        'Agenzia grafica, sito web, promozione, advertising, fiere, materiali e sviluppo commerciale (% fatturato)'
       )}
 
       {/* Riepilogo Finale Consolidato */}

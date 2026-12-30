@@ -3,12 +3,14 @@ import { useSearchParams } from 'react-router-dom';
 import storageService from '../services/storageService';
 import {
   calculateAnnualBudgetAndCashFlow,
+  calculateCompanyOverheadsAndEbitda,
   isPotentialProject,
   isFrozenProject,
   formatEUR,
   formatPercent,
   MONTH_NAMES
 } from '../utils/cashFlowCalculations';
+import { exportMonthlyFinancialExcel } from '../utils/excelExport';
 import {
   TrendingUp,
   DollarSign,
@@ -46,13 +48,14 @@ import {
   Legend,
   ReferenceLine
 } from 'recharts';
-import * as XLSX from 'xlsx';
 
 const CashFlowPage = () => {
   const [searchParams] = useSearchParams();
   const [projects, setProjects] = useState([]);
   const [fleet, setFleet] = useState([]);
   const [trailers, setTrailers] = useState([]);
+  const [overheadsConfig, setOverheadsConfig] = useState(() => storageService.getOverheads());
+  const [appSettings, setAppSettings] = useState(() => storageService.getSettings());
   const [selectedYear, setSelectedYear] = useState(() => {
     const y = parseInt(searchParams.get('year'), 10);
     return y === 2027 ? 2027 : 2026;
@@ -91,6 +94,8 @@ const CashFlowPage = () => {
     setFleet(storageService.getFleet());
     setTrailers(storageService.getTrailers());
     const settings = storageService.getSettings();
+    setAppSettings(settings);
+    setOverheadsConfig(storageService.getOverheads());
     const savedInitialCash = Number(settings?.financialDefaults?.initialCashBalance ?? 50000);
     setInitialCash(savedInitialCash);
     lastSavedInitialCashRef.current = savedInitialCash;
@@ -353,82 +358,24 @@ const CashFlowPage = () => {
         Fabbisogno: m.closingCash < 0 ? Math.round(Math.abs(m.closingCash)) : 0
       }));
 
-  // Esporta in Excel (.xlsx) completo multi-foglio
+  // Analisi Costi Generali integrata per l'export Excel mensilizzato
+  const overheadsAnalysis = useMemo(() => calculateCompanyOverheadsAndEbitda(effectiveProjects, overheadsConfig, {
+    year: selectedYear,
+    settings: appSettings || {},
+    fleet,
+    trailers,
+    budgetData: financialModel
+  }), [effectiveProjects, overheadsConfig, selectedYear, appSettings, fleet, trailers, financialModel]);
+
+  // Esporta in Excel (.xlsx) mensilizzato (mesi in colonna, dati in righe) + fogli di dettaglio
   const handleExportExcel = () => {
-    // Foglio 1: Cash Flow Mensile
-    const cashFlowRows = monthlyCashFlow.map(m => ({
-      Mese: m.monthName,
-      'Saldo Iniziale (€)': m.openingCash,
-      'Incassi da Clienti (€)': m.inflowBreakdown.clientsRegular,
-      'Anticipi Factoring (€)': m.inflowBreakdown.factoringAdvance,
-      'Totale Entrate (€)': m.cashIn,
-      'Uscite Autisti (€)': m.outflowBreakdown.drivers,
-      'Uscite Energia / Carburante (€)': m.outflowBreakdown.lngFuel,
-      'Uscite Telepass (€)': m.outflowBreakdown.tollsTelepass,
-      'Uscite Noleggi M1-D10 (€)': m.outflowBreakdown.leasesM1D10,
-      'Uscite Noleggi M1-D30 (€)': m.outflowBreakdown.leasesM1D30,
-      'Uscite Noleggi M2-D20 (€)': m.outflowBreakdown.leasesM2D20,
-      'Uscite Fornitori Altri (€)': m.outflowBreakdown.suppliersOther,
-      'Caparre Start-up (€)': m.outflowBreakdown.deposits,
-      'Totale Uscite (€)': m.cashOut,
-      'Flusso Netto Mese (€)': m.netCashFlow,
-      'Saldo Cassa Finale (€)': m.closingCash,
-      'Fabbisogno / Deficit (€)': m.workingCapitalGap
-    }));
-
-    // Foglio 2: Cash Flow Quindicinale (24 periodi)
-    const biweeklyRows = biweeklyCashFlow.map(p => ({
-      Quindicina: p.label,
-      'Saldo Iniziale (€)': p.openingCash,
-      'Incassi Clienti (€)': p.inflowBreakdown.clients,
-      'Anticipi Factoring (€)': p.inflowBreakdown.factoring,
-      'Totale Entrate (€)': p.cashIn,
-      'Autisti Netti G.10 (€)': p.outflowBreakdown.driversNet,
-      'Autisti INPS/F24 G.16 (€)': p.outflowBreakdown.driversInpsF24,
-      'Energia / Carburante (€)': p.outflowBreakdown.lngFuel,
-      'Telepass (€)': p.outflowBreakdown.tollsTelepass,
-      'Noleggi (€)': p.outflowBreakdown.leases,
-      'Altri Fornitori (€)': p.outflowBreakdown.otherSuppliers,
-      'Caparre (€)': p.outflowBreakdown.deposits,
-      'Totale Uscite (€)': p.cashOut,
-      'Flusso Netto (€)': p.netCashFlow,
-      'Saldo Finale (€)': p.closingCash,
-      'Fabbisogno (€)': p.workingCapitalGap
-    }));
-
-    // Foglio 3: Conto Economico P&L
-    const pnlRows = monthlyCashFlow.map(m => ({
-      Mese: m.monthName,
-      'Progetti Attivi': m.activeProjectsCount,
-      'Ricavi (€)': m.revenue,
-      'Costi Totali (€)': m.cost,
-      'Autisti (€)': m.costBreakdown.driver,
-      'Energia / Carburante (€)': m.costBreakdown.fuelNet,
-      'Pedaggi (€)': m.costBreakdown.tolls,
-      'Gomme (€)': m.costBreakdown.tires,
-      'Noleggi Mezzi (€)': m.costBreakdown.vehicleLease,
-      'Noleggi Rimorchi (€)': m.costBreakdown.trailerLease,
-      'Refrigerazione Frigo (€)': m.costBreakdown.refrigeration || 0,
-      'Telematica GPS (€)': m.costBreakdown.telematics || 0,
-      'Lavaggi (€)': m.costBreakdown.washing || 0,
-      'Costi Extra (€)': m.costBreakdown.extraCosts || 0,
-      'Facchinaggio (€)': m.costBreakdown.porterage || 0,
-      'Altri Costi Operativi (€)': m.costBreakdown.otherCosts || 0,
-      'Vettore Terzo / Partner (€)': m.costBreakdown.partnerMargin,
-      'M.O.L. (€)': m.mol,
-      'M.O.L. (%)': `${m.molPercent.toFixed(1)}%`
-    }));
-
-    const wb = XLSX.utils.book_new();
-    const wsCashFlow = XLSX.utils.json_to_sheet(cashFlowRows);
-    const wsBiweekly = XLSX.utils.json_to_sheet(biweeklyRows);
-    const wsPnl = XLSX.utils.json_to_sheet(pnlRows);
-
-    XLSX.utils.book_append_sheet(wb, wsCashFlow, 'Cash Flow Mensile');
-    XLSX.utils.book_append_sheet(wb, wsBiweekly, 'Cash Flow Quindicinale (24P)');
-    XLSX.utils.book_append_sheet(wb, wsPnl, 'Budget Economico P&L');
-
-    XLSX.writeFile(wb, `FOUR_Piano_Finanziario_${selectedYear}_${portfolioScope}.xlsx`);
+    exportMonthlyFinancialExcel({
+      year: selectedYear,
+      portfolioScope,
+      budgetData: financialModel,
+      overheadsAnalysis,
+      filePrefix: 'FOUR_Riepilogo_Mensilizzato'
+    });
   };
 
   return (
@@ -560,10 +507,11 @@ const CashFlowPage = () => {
               <button
                 type="button"
                 onClick={handleExportExcel}
+                title="Esporta Excel mensilizzato (mesi in colonna, dati in righe): Fatturato, Costi, Margine, Costi Generali e Fabbisogno Finanziario"
                 className="inline-flex items-center space-x-1.5 bg-slate-800 hover:bg-slate-900 text-white px-3 py-1.5 rounded-xl font-bold text-xs transition shadow-sm"
               >
                 <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
-                <span className="hidden sm:inline">Excel</span>
+                <span className="hidden sm:inline">Esporta Excel</span>
               </button>
             </div>
           </div>

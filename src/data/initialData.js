@@ -3374,6 +3374,7 @@ export const DEFAULT_SETTINGS = {
     "suppliersPaymentTermsDays": 30
   },
   "companyOverheads": {
+    "schemaVersion": 2,
     "headcount": 23,
     "taxRatePercent": 27.9,
     "amortizationAnnual": 0,
@@ -3399,11 +3400,12 @@ export const DEFAULT_SETTINGS = {
         "macroCategory": "governance",
         "units": 1,
         "scaleByWorkers": false,
-        "unitCost": 2500,
+        "unitCost": 500,
         "occurrences": 12,
         "startMonth": 1,
+        "revenuePercent": 1,
         "enabled": true,
-        "notes": ""
+        "notes": "500 €/mese fisso + 1% del fatturato"
       },
       {
         "id": "ov_dir_op",
@@ -3740,8 +3742,23 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 2000,
         "occurrences": 1,
         "startMonth": 4,
+        "revenuePercent": 0,
         "enabled": false,
         "notes": "Opzionale: nel file Excel era indicato solo come budget indicativo; attivabile con 1 click"
+      },
+      {
+        "id": "ov_sviluppo_commerciale",
+        "name": "Sviluppo commerciale",
+        "section": "marketing",
+        "macroCategory": "marketing",
+        "units": 1,
+        "scaleByWorkers": false,
+        "unitCost": 0,
+        "occurrences": 12,
+        "startMonth": 1,
+        "revenuePercent": 1,
+        "enabled": true,
+        "notes": "1% del fatturato operativo"
       }
     ]
   }

@@ -2490,8 +2490,25 @@ export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfi
 
   const rawItems = Array.isArray(overheadsConfig?.items) ? overheadsConfig.items : [];
 
+  // Integrazione preliminare dei ricavi operativi (necessaria per voci variabili in % del fatturato)
+  const revenueFactor = Math.max(0, 1 + revenuePctDelta / 100);
+  const baseAnnualRevenue = Number(budgetData?.annualRevenue) || 0;
+  const annualOperationalCost = Number(budgetData?.annualCost) || 0;
+  const annualRevenue = baseAnnualRevenue * revenueFactor;
+  const operationalMol = annualRevenue - annualOperationalCost;
+  const operationalMolPercent = annualRevenue > 0 ? (operationalMol / annualRevenue) * 100 : 0;
+
+  const monthlyRevenues = Array(12).fill(0).map((_, m) => {
+    const row = budgetData?.monthlyCashFlow?.[m];
+    return (Number(row?.revenue) || 0) * revenueFactor;
+  });
+
   const monthlyFixed = Array(12).fill(0);
   const monthlyMarketing = Array(12).fill(0);
+  const monthlyFixedPart = Array(12).fill(0);
+  const monthlyMarketingFixedPart = Array(12).fill(0);
+  const monthlyVariablePart = Array(12).fill(0);
+
   const macroMap = {};
   Object.values(OVERHEAD_MACRO_META).forEach((m) => {
     macroMap[m.id] = { ...m, amount: 0, count: 0 };
@@ -2499,6 +2516,9 @@ export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfi
 
   let fixedAnnual = 0;
   let marketingAnnual = 0;
+  let fixedComponentAnnual = 0;
+  let variableOverheadsAnnual = 0;
+  let totalVariableRevenuePercent = 0;
   let activeItemsCount = 0;
   let disabledItemsCount = 0;
   let activeStaffItemsCount = 0;
@@ -2511,49 +2531,85 @@ export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfi
     const unitCost = Math.max(0, Number(item.unitCost) || 0);
     const occurrences = Math.min(12, Math.max(0, Math.round(Number(item.occurrences) || 0)));
     const startMonth = Math.min(12, Math.max(1, Math.round(Number(item.startMonth) || 1)));
+    const revenuePercent = Math.max(0, Number(item.revenuePercent) || 0);
     const enabled = item.enabled !== false;
 
     const sectionMultiplier = section === 'marketing'
       ? Math.max(0, 1 + marketingPctDelta / 100)
       : Math.max(0, 1 + fixedPctDelta / 100);
 
-    const rawAnnual = Math.round(effectiveUnits * unitCost * occurrences * sectionMultiplier * 100) / 100;
+    const fixedRawAnnual = Math.round(effectiveUnits * unitCost * occurrences * sectionMultiplier * 100) / 100;
+    const variableRawAnnual = Math.round(annualRevenue * (revenuePercent / 100) * 100) / 100;
+    const rawAnnual = Math.round((fixedRawAnnual + variableRawAnnual) * 100) / 100;
+
+    const fixedAmount = enabled ? fixedRawAnnual : 0;
+    const variableAmount = enabled ? variableRawAnnual : 0;
     const annualAmount = enabled ? rawAnnual : 0;
     const monthlyAvg = annualAmount / 12;
 
-    const monthlyAmounts = Array(12).fill(0);
-    if (annualAmount > 0) {
+    const monthlyFixedAmounts = Array(12).fill(0);
+    const monthlyVarAmounts = Array(12).fill(0);
+
+    if (fixedAmount > 0) {
       if (distributionMode === 'linear') {
-        const perMonth = annualAmount / 12;
+        const perMonth = fixedAmount / 12;
         for (let m = 0; m < 12; m++) {
-          monthlyAmounts[m] = perMonth;
+          monthlyFixedAmounts[m] = perMonth;
         }
       } else {
         const startIdx = startMonth - 1;
         if (occurrences >= 12) {
-          const perMonth = annualAmount / 12;
+          const perMonth = fixedAmount / 12;
           for (let m = 0; m < 12; m++) {
-            monthlyAmounts[m] = perMonth;
+            monthlyFixedAmounts[m] = perMonth;
           }
         } else if (occurrences === 1) {
-          monthlyAmounts[startIdx] = annualAmount;
+          monthlyFixedAmounts[startIdx] = fixedAmount;
         } else if (occurrences === 4) {
-          const perQuarter = annualAmount / 4;
+          const perQuarter = fixedAmount / 4;
           for (let q = 0; q < 4; q++) {
-            monthlyAmounts[(startIdx + q * 3) % 12] += perQuarter;
+            monthlyFixedAmounts[(startIdx + q * 3) % 12] += perQuarter;
           }
         } else if (occurrences > 0) {
           const clampedStart = startIdx + occurrences > 12 ? 12 - occurrences : startIdx;
-          const perOcc = annualAmount / occurrences;
+          const perOcc = fixedAmount / occurrences;
           for (let k = 0; k < occurrences; k++) {
-            monthlyAmounts[clampedStart + k] += perOcc;
+            monthlyFixedAmounts[clampedStart + k] += perOcc;
           }
         }
       }
     }
 
+    if (variableAmount > 0) {
+      if (distributionMode === 'scheduled' && annualRevenue > 0) {
+        let runningVar = 0;
+        let lastActiveMonth = -1;
+        for (let m = 0; m < 12; m++) {
+          if (monthlyRevenues[m] > 0) lastActiveMonth = m;
+          const val = Math.round(monthlyRevenues[m] * (revenuePercent / 100) * 100) / 100;
+          monthlyVarAmounts[m] = val;
+          runningVar += val;
+        }
+        const diff = Math.round((variableAmount - runningVar) * 100) / 100;
+        if (diff !== 0 && lastActiveMonth >= 0) {
+          monthlyVarAmounts[lastActiveMonth] = Math.round((monthlyVarAmounts[lastActiveMonth] + diff) * 100) / 100;
+        }
+      } else {
+        const perMonth = variableAmount / 12;
+        for (let m = 0; m < 12; m++) {
+          monthlyVarAmounts[m] = perMonth;
+        }
+      }
+    }
+
+    const monthlyAmounts = Array(12).fill(0).map((_, m) => monthlyFixedAmounts[m] + monthlyVarAmounts[m]);
+
     if (enabled) {
       activeItemsCount++;
+      fixedComponentAnnual += fixedAmount;
+      variableOverheadsAnnual += variableAmount;
+      totalVariableRevenuePercent += revenuePercent;
+
       if (section === 'marketing') {
         marketingAnnual += annualAmount;
       } else {
@@ -2566,10 +2622,13 @@ export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfi
       macroMap[macroId].count += 1;
 
       for (let m = 0; m < 12; m++) {
+        monthlyVariablePart[m] += monthlyVarAmounts[m];
         if (section === 'marketing') {
           monthlyMarketing[m] += monthlyAmounts[m];
+          monthlyMarketingFixedPart[m] += monthlyFixedAmounts[m];
         } else {
           monthlyFixed[m] += monthlyAmounts[m];
+          monthlyFixedPart[m] += monthlyFixedAmounts[m];
         }
       }
     } else {
@@ -2585,7 +2644,12 @@ export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfi
       unitCost,
       occurrences,
       startMonth,
+      revenuePercent,
       enabled,
+      fixedRawAnnual,
+      variableRawAnnual,
+      fixedAmount,
+      variableAmount,
       rawAnnual,
       annualAmount,
       monthlyAvg,
@@ -2595,6 +2659,9 @@ export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfi
 
   fixedAnnual = Math.round(fixedAnnual * 100) / 100;
   marketingAnnual = Math.round(marketingAnnual * 100) / 100;
+  fixedComponentAnnual = Math.round(fixedComponentAnnual * 100) / 100;
+  variableOverheadsAnnual = Math.round(variableOverheadsAnnual * 100) / 100;
+  totalVariableRevenuePercent = Math.round(totalVariableRevenuePercent * 1000) / 1000;
   const totalOverheadsAnnual = Math.round((fixedAnnual + marketingAnnual) * 100) / 100;
   const totalOverheadsMonthlyAvg = totalOverheadsAnnual / 12;
 
@@ -2607,14 +2674,6 @@ export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfi
     .filter((m) => m.amount > 0)
     .sort((a, b) => b.amount - a.amount);
 
-  // Integrazione con il Conto Economico Operativo delle Commesse
-  const revenueFactor = Math.max(0, 1 + revenuePctDelta / 100);
-  const baseAnnualRevenue = Number(budgetData?.annualRevenue) || 0;
-  const annualOperationalCost = Number(budgetData?.annualCost) || 0;
-  const annualRevenue = baseAnnualRevenue * revenueFactor;
-  const operationalMol = annualRevenue - annualOperationalCost;
-  const operationalMolPercent = annualRevenue > 0 ? (operationalMol / annualRevenue) * 100 : 0;
-
   const overheadsIncidencePercent = annualRevenue > 0 ? (totalOverheadsAnnual / annualRevenue) * 100 : 0;
   const companyEbitda = operationalMol - totalOverheadsAnnual;
   const companyEbitdaPercent = annualRevenue > 0 ? (companyEbitda / annualRevenue) * 100 : 0;
@@ -2624,9 +2683,10 @@ export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfi
   const estimatedNetIncome = ebit - estimatedTaxes;
   const netIncomePercent = annualRevenue > 0 ? (estimatedNetIncome / annualRevenue) * 100 : 0;
 
-  // Break-Even Point Aziendale & Margine di Sicurezza
-  const breakEvenRevenue = operationalMolPercent > 0
-    ? totalOverheadsAnnual / (operationalMolPercent / 100)
+  // Break-Even Point Aziendale esatto (considerando costi variabili in % del fatturato)
+  const netContributionMarginPercent = operationalMolPercent - totalVariableRevenuePercent;
+  const breakEvenRevenue = netContributionMarginPercent > 0
+    ? fixedComponentAnnual / (netContributionMarginPercent / 100)
     : null;
   const safetyMarginEuro = breakEvenRevenue !== null ? annualRevenue - breakEvenRevenue : null;
   const safetyMarginPercent = (annualRevenue > 0 && breakEvenRevenue !== null)
@@ -2667,17 +2727,35 @@ export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfi
   const overheadPerVehicleMonthly = uniqueVehiclesCount > 0 ? totalOverheadsMonthlyAvg / uniqueVehiclesCount : 0;
   const overheadPerKm = activeKmInYear > 0 ? totalOverheadsAnnual / activeKmInYear : 0;
 
-  // Serie mensile integrata (12 mesi)
+  // Serie mensile integrata (12 mesi) con saldo cassa & fabbisogno post-costi generali
   let cumulativeEbitda = 0;
+  let runningCashAfterOverheads = Number(budgetData?.initialCashBalance ?? 0);
+  let peakFinancingAfterOverheads = 0;
   const monthlySeries = (budgetData?.monthlyCashFlow || []).map((row, m) => {
     const mRev = (Number(row.revenue) || 0) * revenueFactor;
     const mOpCost = Number(row.cost) || 0;
     const mOpMol = mRev - mOpCost;
     const mFixed = Math.round((monthlyFixed[m] || 0) * 100) / 100;
     const mMarketing = Math.round((monthlyMarketing[m] || 0) * 100) / 100;
+    const mFixedComp = Math.round((monthlyFixedPart[m] || 0) * 100) / 100;
+    const mMktFixedComp = Math.round((monthlyMarketingFixedPart[m] || 0) * 100) / 100;
+    const mVariable = Math.round((monthlyVariablePart[m] || 0) * 100) / 100;
     const mOverheads = Math.round((mFixed + mMarketing) * 100) / 100;
     const mCompanyEbitda = mOpMol - mOverheads;
     cumulativeEbitda += mCompanyEbitda;
+
+    const mOpeningCash = Number(row.openingCash) || 0;
+    const mCashIn = Number(row.cashIn) || 0;
+    const mCashOut = Number(row.cashOut) || 0;
+    const mNetCashFlow = Number(row.netCashFlow) || 0;
+    const mClosingCash = Number(row.closingCash) || 0;
+    const mGap = Number(row.workingCapitalGap) || 0;
+
+    runningCashAfterOverheads = Math.round((runningCashAfterOverheads + mNetCashFlow - mOverheads) * 100) / 100;
+    const mGapAfterOverheads = runningCashAfterOverheads < 0 ? Math.abs(runningCashAfterOverheads) : 0;
+    if (mGapAfterOverheads > peakFinancingAfterOverheads) {
+      peakFinancingAfterOverheads = mGapAfterOverheads;
+    }
 
     return {
       monthIndex: m,
@@ -2688,9 +2766,20 @@ export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfi
       operationalMol: mOpMol,
       fixedOverheads: mFixed,
       marketingOverheads: mMarketing,
+      fixedComponentOverheads: mFixedComp,
+      marketingFixedOverheads: mMktFixedComp,
+      variableOverheads: mVariable,
       totalOverheads: mOverheads,
       companyEbitda: mCompanyEbitda,
-      cumulativeEbitda
+      cumulativeEbitda,
+      openingCash: mOpeningCash,
+      cashIn: mCashIn,
+      cashOut: mCashOut,
+      netCashFlow: mNetCashFlow,
+      closingCash: mClosingCash,
+      workingCapitalGap: mGap,
+      closingCashAfterOverheads: runningCashAfterOverheads,
+      workingCapitalGapAfterOverheads: mGapAfterOverheads
     };
   });
 
@@ -2709,6 +2798,10 @@ export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfi
     disabledItemsCount,
     fixedAnnual,
     marketingAnnual,
+    fixedComponentAnnual,
+    variableOverheadsAnnual,
+    totalVariableRevenuePercent,
+    netContributionMarginPercent,
     totalOverheadsAnnual,
     totalOverheadsMonthlyAvg,
     byMacroCategory,
@@ -2743,6 +2836,7 @@ export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfi
     monthlySeries,
     // Impatto Cassa
     operationalFinalCash,
-    netFinalCashAfterOverheads
+    netFinalCashAfterOverheads,
+    peakFinancingAfterOverheads
   };
 };

@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import storageService from '../services/storageService';
 import {
   calculateAnnualBudgetAndCashFlow,
+  calculateCompanyOverheadsAndEbitda,
   calculateSingleProjectMetrics,
   isProjectActiveInMonth,
   getProjectStartYear,
@@ -13,6 +14,7 @@ import {
   OPERATING_UNITS,
   getProjectOperatingUnit
 } from '../utils/cashFlowCalculations';
+import { exportMonthlyFinancialExcel } from '../utils/excelExport';
 import {
   LayoutDashboard,
   Truck,
@@ -42,7 +44,8 @@ import {
   MapPin,
   ChevronDown,
   ChevronUp,
-  AlertCircle
+  AlertCircle,
+  FileSpreadsheet
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -66,6 +69,7 @@ const DashboardPage = () => {
   const [trailers, setTrailers] = useState([]);
   const [projects, setProjects] = useState([]);
   const [settings, setSettings] = useState(null);
+  const [overheadsConfig, setOverheadsConfig] = useState(() => storageService.getOverheads());
   const [selectedYear, setSelectedYear] = useState(() => {
     const y = parseInt(searchParams.get('year'), 10);
     return y === 2027 ? 2027 : 2026;
@@ -85,6 +89,7 @@ const DashboardPage = () => {
       setTrailers(storageService.getTrailers());
       setProjects(storageService.getProjects());
       setSettings(storageService.getSettings());
+      setOverheadsConfig(storageService.getOverheads());
     };
     refreshDashboardData();
 
@@ -204,6 +209,26 @@ const DashboardPage = () => {
       trailers
     });
   }, [effectiveProjects, selectedYear, portfolioScope, settings, fleet, trailers]);
+
+  const overheadsAnalysis = useMemo(() => {
+    return calculateCompanyOverheadsAndEbitda(effectiveProjects, overheadsConfig, {
+      year: selectedYear,
+      settings: settings || {},
+      fleet,
+      trailers,
+      budgetData: financialModel
+    });
+  }, [effectiveProjects, overheadsConfig, selectedYear, settings, fleet, trailers, financialModel]);
+
+  const handleExportMonthlyExcel = () => {
+    exportMonthlyFinancialExcel({
+      year: selectedYear,
+      portfolioScope,
+      budgetData: financialModel,
+      overheadsAnalysis,
+      filePrefix: 'FOUR_Riepilogo_Mensilizzato'
+    });
+  };
 
   // Modelli pluriennali per confronto strategico (dinamici sul perimetro selezionato)
   const model2026 = useMemo(() => calculateAnnualBudgetAndCashFlow(effectiveProjects, { year: 2026, rolloverPreviousYearBudget: false, fleet, trailers }), [effectiveProjects, fleet, trailers]);
@@ -446,6 +471,15 @@ const DashboardPage = () => {
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Nuova Commessa</span>
+              </button>
+
+              <button
+                onClick={handleExportMonthlyExcel}
+                title="Esporta Excel mensilizzato (mesi in colonna, dati in righe): Fatturato, Costi, Margine, Costi Generali e Fabbisogno Finanziario"
+                className="inline-flex items-center space-x-1.5 bg-white/10 hover:bg-white/20 text-white px-3.5 py-2 rounded-xl font-bold text-xs transition shadow-md border border-white/25"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-300" />
+                <span>Esporta Excel</span>
               </button>
 
               <button
