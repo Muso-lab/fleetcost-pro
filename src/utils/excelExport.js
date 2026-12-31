@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import { MONTH_NAMES, MONTH_SHORT_NAMES } from './cashFlowCalculations.js';
-import { OVERHEAD_MACRO_CATEGORIES } from '../data/initialData.js';
+import { OVERHEAD_MACRO_CATEGORIES, OVERHEAD_PAYMENT_MODES } from '../data/initialData.js';
 
 const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
 
@@ -183,6 +183,10 @@ export const buildMonthlySummaryMatrix = ({
   addRow('Fabbisogno Finanziario Operativo (Deficit) (€)', opGapV, maxOpGap, 'currency');
 
   if (monthlySeries.length === 12) {
+    const ovCashOutV = monthlySeries.map(r => Number(r.overheadsCashOut ?? r.totalOverheads) || 0);
+    const ovCashOutT = overheadsAnalysis?.overheadsCashOutAnnual ?? ovCashOutV.reduce((a, b) => a + b, 0);
+    addRow('Uscite Cassa Costi Generali (per mod. pagamento) (€)', ovCashOutV, ovCashOutT, 'currency');
+
     const closeAfterOvV = monthlySeries.map(r => Number(r.closingCashAfterOverheads) || 0);
     addRow('Saldo Cassa Netto post Costi Generali (Stima) (€)', closeAfterOvV, closeAfterOvV[11] ?? 0, 'currency');
 
@@ -331,11 +335,13 @@ export const exportMonthlyFinancialExcel = ({
   // FOGLIO 4: Dettaglio Costi Generali & Variabili su Fatturato
   if (overheadsAnalysis?.items?.length > 0) {
     const catLabelMap = Object.fromEntries(OVERHEAD_MACRO_CATEGORIES.map(c => [c.id, c.label]));
+    const payLabelMap = Object.fromEntries(OVERHEAD_PAYMENT_MODES.map(p => [p.id, p.label]));
     const detailRows = overheadsAnalysis.items.map((item) => ({
       Sezione: item.section === 'marketing' ? 'Marketing & Comm.' : 'Costi Fissi',
       Stato: item.enabled ? 'Attiva' : 'Disattivata',
       Descrizione: item.name,
       'Macro Categoria': catLabelMap[item.macroCategory] || item.macroCategory,
+      'Modalità Pagamento': payLabelMap[item.paymentMode] || item.paymentMode || 'Bonifico 30 gg d.f.f.m. (M+1)',
       'Scala su Lavoratori': item.scaleByWorkers ? 'SÌ' : 'NO',
       'Unità Effettive': item.effectiveUnits,
       'Costo Unitario (€)': round2(item.unitCost),
@@ -350,7 +356,7 @@ export const exportMonthlyFinancialExcel = ({
     }));
     const wsDetail = XLSX.utils.json_to_sheet(detailRows);
     wsDetail['!cols'] = [
-      { wch: 18 }, { wch: 12 }, { wch: 42 }, { wch: 34 },
+      { wch: 18 }, { wch: 12 }, { wch: 42 }, { wch: 34 }, { wch: 30 },
       { wch: 17 }, { wch: 14 }, { wch: 15 }, { wch: 14 },
       { wch: 12 }, { wch: 18 }, { wch: 22 }, { wch: 16 },
       { wch: 16 }, { wch: 12 }, { wch: 36 }

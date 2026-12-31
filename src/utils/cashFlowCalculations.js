@@ -2532,11 +2532,21 @@ export const getProjectOperatingUnit = (project, vehicle = null, settingsOrUnits
 };
 
 const OVERHEAD_MACRO_META = {
-  governance: { id: 'governance', label: 'Amministratore & Governance', color: '#164e87' },
-  staff: { id: 'staff', label: 'Personale Dipendente di Struttura', color: '#0ea5e9' },
-  structure: { id: 'structure', label: 'Struttura, Utenze, Licenze & Certificazioni', color: '#6366f1' },
-  consulting: { id: 'consulting', label: 'Consulenze Strategiche, Legali & Rimborsi', color: '#8b5cf6' },
-  marketing: { id: 'marketing', label: 'Marketing, Web, Adv & Fiere', color: '#f59e0b' }
+  staff: { id: 'staff', label: 'Personale Dipendente di Struttura', color: '#2563eb' },
+  utilities: { id: 'utilities', label: 'Utenze (Energia, Telefonia, ecc.)', color: '#dc2626' },
+  governance: { id: 'governance', label: 'Amministratore & Governance', color: '#1e3a8a' },
+  structure: { id: 'structure', label: 'Sede, Licenze, Software & Certificazioni', color: '#0d9488' },
+  consulting: { id: 'consulting', label: 'Consulenze Strategiche, Legali & Rimborsi', color: '#7c3aed' },
+  marketing: { id: 'marketing', label: 'Marketing, Web, Adv & Sviluppo Comm.', color: '#d97706' }
+};
+
+const OVERHEAD_PAYMENT_OFFSETS = {
+  immediate: 0,
+  rid_sdd: 0,
+  salary_10_16: 1,
+  d30: 1,
+  d60: 2,
+  d90: 3
 };
 
 /**
@@ -2594,6 +2604,8 @@ export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfi
   const monthlyFixedPart = Array(12).fill(0);
   const monthlyMarketingFixedPart = Array(12).fill(0);
   const monthlyVariablePart = Array(12).fill(0);
+  const totalMonthlyOverheadsCashOut = Array(12).fill(0);
+  let overheadsPayablesYearEnd = 0;
 
   const macroMap = {};
   Object.values(OVERHEAD_MACRO_META).forEach((m) => {
@@ -2690,6 +2702,29 @@ export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfi
 
     const monthlyAmounts = Array(12).fill(0).map((_, m) => monthlyFixedAmounts[m] + monthlyVarAmounts[m]);
 
+    const defaultPaymentMode = macroId === 'staff' ? 'salary_10_16' : (macroId === 'utilities' ? 'rid_sdd' : 'd30');
+    const paymentMode = Object.prototype.hasOwnProperty.call(OVERHEAD_PAYMENT_OFFSETS, item.paymentMode)
+      ? item.paymentMode
+      : defaultPaymentMode;
+    const paymentMonthOffset = OVERHEAD_PAYMENT_OFFSETS[paymentMode] ?? 1;
+
+    const monthlyCashOut = Array(12).fill(0);
+    let nextYearCashOut = 0;
+    if (enabled && annualAmount > 0) {
+      for (let m = 0; m < 12; m++) {
+        const val = monthlyAmounts[m];
+        if (val <= 0) continue;
+        const targetM = m + paymentMonthOffset;
+        if (targetM < 12) {
+          monthlyCashOut[targetM] += val;
+          totalMonthlyOverheadsCashOut[targetM] += val;
+        } else {
+          nextYearCashOut += val;
+          overheadsPayablesYearEnd += val;
+        }
+      }
+    }
+
     if (enabled) {
       activeItemsCount++;
       fixedComponentAnnual += fixedAmount;
@@ -2739,7 +2774,11 @@ export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfi
       rawAnnual,
       annualAmount,
       monthlyAvg,
-      monthlyAmounts
+      monthlyAmounts,
+      paymentMode,
+      paymentMonthOffset,
+      monthlyCashOut,
+      nextYearCashOut: Math.round(nextYearCashOut * 100) / 100
     };
   });
 
@@ -2827,6 +2866,7 @@ export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfi
     const mMktFixedComp = Math.round((monthlyMarketingFixedPart[m] || 0) * 100) / 100;
     const mVariable = Math.round((monthlyVariablePart[m] || 0) * 100) / 100;
     const mOverheads = Math.round((mFixed + mMarketing) * 100) / 100;
+    const mOverheadsCashOut = Math.round((totalMonthlyOverheadsCashOut[m] || 0) * 100) / 100;
     const mCompanyEbitda = mOpMol - mOverheads;
     cumulativeEbitda += mCompanyEbitda;
 
@@ -2837,7 +2877,7 @@ export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfi
     const mClosingCash = Number(row.closingCash) || 0;
     const mGap = Number(row.workingCapitalGap) || 0;
 
-    runningCashAfterOverheads = Math.round((runningCashAfterOverheads + mNetCashFlow - mOverheads) * 100) / 100;
+    runningCashAfterOverheads = Math.round((runningCashAfterOverheads + mNetCashFlow - mOverheadsCashOut) * 100) / 100;
     const mGapAfterOverheads = runningCashAfterOverheads < 0 ? Math.abs(runningCashAfterOverheads) : 0;
     if (mGapAfterOverheads > peakFinancingAfterOverheads) {
       peakFinancingAfterOverheads = mGapAfterOverheads;
@@ -2856,6 +2896,7 @@ export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfi
       marketingFixedOverheads: mMktFixedComp,
       variableOverheads: mVariable,
       totalOverheads: mOverheads,
+      overheadsCashOut: mOverheadsCashOut,
       companyEbitda: mCompanyEbitda,
       cumulativeEbitda,
       openingCash: mOpeningCash,
@@ -2869,8 +2910,10 @@ export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfi
     };
   });
 
+  const overheadsCashOutAnnual = Math.round(totalMonthlyOverheadsCashOut.reduce((a, b) => a + b, 0) * 100) / 100;
+  overheadsPayablesYearEnd = Math.round((totalOverheadsAnnual - overheadsCashOutAnnual) * 100) / 100;
   const operationalFinalCash = Number(budgetData?.finalCashBalance) || 0;
-  const netFinalCashAfterOverheads = operationalFinalCash - totalOverheadsAnnual;
+  const netFinalCashAfterOverheads = Math.round((operationalFinalCash - overheadsCashOutAnnual) * 100) / 100;
 
   return {
     year,
@@ -2921,6 +2964,8 @@ export const calculateCompanyOverheadsAndEbitda = (projects = [], overheadsConfi
     // Serie Mensile
     monthlySeries,
     // Impatto Cassa
+    overheadsCashOutAnnual,
+    overheadsPayablesYearEnd,
     operationalFinalCash,
     netFinalCashAfterOverheads,
     peakFinancingAfterOverheads

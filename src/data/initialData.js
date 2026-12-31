@@ -3381,7 +3381,7 @@ export const DEFAULT_SETTINGS = {
     { "id": "hub_arborio", "name": "Arborio", "address": "Arborio (VC)", "keywords": ["arborio"] }
   ],
   "companyOverheads": {
-    "schemaVersion": 2,
+    "schemaVersion": 3,
     "headcount": 23,
     "taxRatePercent": 27.9,
     "amortizationAnnual": 0,
@@ -3397,6 +3397,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 0,
         "occurrences": 1,
         "startMonth": 1,
+        "paymentMode": "immediate",
         "enabled": false,
         "notes": ""
       },
@@ -3411,6 +3412,7 @@ export const DEFAULT_SETTINGS = {
         "occurrences": 12,
         "startMonth": 1,
         "revenuePercent": 1,
+        "paymentMode": "salary_10_16",
         "enabled": true,
         "notes": "500 €/mese fisso + 1% del fatturato"
       },
@@ -3424,6 +3426,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 5000,
         "occurrences": 11,
         "startMonth": 2,
+        "paymentMode": "salary_10_16",
         "enabled": true,
         "notes": ""
       },
@@ -3437,6 +3440,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 4000,
         "occurrences": 10,
         "startMonth": 3,
+        "paymentMode": "salary_10_16",
         "enabled": true,
         "notes": ""
       },
@@ -3450,6 +3454,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 1300,
         "occurrences": 12,
         "startMonth": 1,
+        "paymentMode": "salary_10_16",
         "enabled": true,
         "notes": ""
       },
@@ -3463,6 +3468,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 3500,
         "occurrences": 10,
         "startMonth": 3,
+        "paymentMode": "salary_10_16",
         "enabled": true,
         "notes": ""
       },
@@ -3476,6 +3482,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 1625,
         "occurrences": 12,
         "startMonth": 1,
+        "paymentMode": "immediate",
         "enabled": true,
         "notes": "325 € sede legale + 1.300 € sede operativa"
       },
@@ -3483,12 +3490,13 @@ export const DEFAULT_SETTINGS = {
         "id": "ov_utenze",
         "name": "Utenze (energia, telefonia, ecc.)",
         "section": "fixed",
-        "macroCategory": "structure",
+        "macroCategory": "utilities",
         "units": 1,
         "scaleByWorkers": false,
         "unitCost": 500,
         "occurrences": 12,
         "startMonth": 1,
+        "paymentMode": "rid_sdd",
         "enabled": true,
         "notes": ""
       },
@@ -3502,6 +3510,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 500,
         "occurrences": 12,
         "startMonth": 1,
+        "paymentMode": "d30",
         "enabled": true,
         "notes": ""
       },
@@ -3515,6 +3524,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 50,
         "occurrences": 12,
         "startMonth": 1,
+        "paymentMode": "d30",
         "enabled": true,
         "notes": "Scala automaticamente sul nr. lavoratori"
       },
@@ -3528,6 +3538,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 100,
         "occurrences": 1,
         "startMonth": 3,
+        "paymentMode": "d30",
         "enabled": true,
         "notes": "Scala automaticamente sul nr. lavoratori"
       },
@@ -3541,6 +3552,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 180,
         "occurrences": 1,
         "startMonth": 4,
+        "paymentMode": "d30",
         "enabled": true,
         "notes": "Scala automaticamente sul nr. lavoratori"
       },
@@ -3554,6 +3566,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": +(5000 / 12).toFixed(6),
         "occurrences": 12,
         "startMonth": 1,
+        "paymentMode": "immediate",
         "enabled": true,
         "notes": "5.000 € / 12 mesi"
       },
@@ -3567,6 +3580,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": +(2000 / 12).toFixed(6),
         "occurrences": 12,
         "startMonth": 1,
+        "paymentMode": "immediate",
         "enabled": true,
         "notes": "2.000 € / 12 mesi"
       },
@@ -3580,6 +3594,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 500,
         "occurrences": 12,
         "startMonth": 1,
+        "paymentMode": "immediate",
         "enabled": true,
         "notes": ""
       },
@@ -3593,6 +3608,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 30000,
         "occurrences": 1,
         "startMonth": 6,
+        "paymentMode": "d60",
         "enabled": true,
         "notes": ""
       },
@@ -3606,6 +3622,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 1500,
         "occurrences": 10,
         "startMonth": 3,
+        "paymentMode": "d30",
         "enabled": true,
         "notes": ""
       },
@@ -3619,6 +3636,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 2500,
         "occurrences": 4,
         "startMonth": 3,
+        "paymentMode": "d30",
         "enabled": true,
         "notes": ""
       },
@@ -3632,6 +3650,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 1000,
         "occurrences": 12,
         "startMonth": 1,
+        "paymentMode": "immediate",
         "enabled": true,
         "notes": ""
       },
@@ -3645,6 +3664,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 1500,
         "occurrences": 10,
         "startMonth": 3,
+        "paymentMode": "d60",
         "enabled": true,
         "notes": ""
       },
@@ -3658,6 +3678,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 500,
         "occurrences": 12,
         "startMonth": 1,
+        "paymentMode": "d30",
         "enabled": true,
         "notes": ""
       },
@@ -3671,6 +3692,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 1000,
         "occurrences": 12,
         "startMonth": 1,
+        "paymentMode": "d30",
         "enabled": true,
         "notes": ""
       },
@@ -3684,6 +3706,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 200,
         "occurrences": 12,
         "startMonth": 1,
+        "paymentMode": "d30",
         "enabled": true,
         "notes": ""
       },
@@ -3697,6 +3720,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 1000,
         "occurrences": 12,
         "startMonth": 1,
+        "paymentMode": "d30",
         "enabled": true,
         "notes": ""
       },
@@ -3710,6 +3734,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 3000,
         "occurrences": 12,
         "startMonth": 1,
+        "paymentMode": "d30",
         "enabled": true,
         "notes": ""
       },
@@ -3723,6 +3748,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 0,
         "occurrences": 12,
         "startMonth": 1,
+        "paymentMode": "d30",
         "enabled": false,
         "notes": ""
       },
@@ -3736,6 +3762,7 @@ export const DEFAULT_SETTINGS = {
         "unitCost": 2500,
         "occurrences": 1,
         "startMonth": 5,
+        "paymentMode": "d60",
         "enabled": true,
         "notes": ""
       },
@@ -3750,6 +3777,7 @@ export const DEFAULT_SETTINGS = {
         "occurrences": 1,
         "startMonth": 4,
         "revenuePercent": 0,
+        "paymentMode": "d30",
         "enabled": false,
         "notes": "Opzionale: nel file Excel era indicato solo come budget indicativo; attivabile con 1 click"
       },
@@ -3764,6 +3792,7 @@ export const DEFAULT_SETTINGS = {
         "occurrences": 12,
         "startMonth": 1,
         "revenuePercent": 1,
+        "paymentMode": "d30",
         "enabled": true,
         "notes": "1% del fatturato operativo"
       }
@@ -3771,12 +3800,22 @@ export const DEFAULT_SETTINGS = {
   }
 };
 
+export const OVERHEAD_PAYMENT_MODES = [
+  { id: 'immediate', label: 'Vista / 0 gg (Stesso mese)', shortLabel: 'Vista (M0)', monthOffset: 0 },
+  { id: 'rid_sdd', label: 'Addebito SDD / RID (Stesso mese)', shortLabel: 'SDD / RID (M0)', monthOffset: 0 },
+  { id: 'salary_10_16', label: 'Stipendio 10/16 M+1 (CCNL)', shortLabel: 'Stip. M+1', monthOffset: 1 },
+  { id: 'd30', label: 'Bonifico 30 gg d.f.f.m. (M+1)', shortLabel: '30 gg (M+1)', monthOffset: 1 },
+  { id: 'd60', label: 'Bonifico 60 gg d.f.f.m. (M+2)', shortLabel: '60 gg (M+2)', monthOffset: 2 },
+  { id: 'd90', label: 'Bonifico 90 gg d.f.f.m. (M+3)', shortLabel: '90 gg (M+3)', monthOffset: 3 }
+];
+
 export const OVERHEAD_MACRO_CATEGORIES = [
-  { id: 'governance', label: 'Amministratore & Governance', color: '#164e87' },
-  { id: 'staff', label: 'Personale Dipendente di Struttura', color: '#0ea5e9' },
-  { id: 'structure', label: 'Struttura, Utenze, Licenze & Certificazioni', color: '#6366f1' },
-  { id: 'consulting', label: 'Consulenze Strategiche, Legali & Rimborsi', color: '#8b5cf6' },
-  { id: 'marketing', label: 'Marketing, Web, Adv & Fiere', color: '#f59e0b' }
+  { id: 'staff', label: 'Personale Dipendente di Struttura', shortLabel: 'Personale', color: '#2563eb' },
+  { id: 'utilities', label: 'Utenze (Energia, Telefonia, ecc.)', shortLabel: 'Utenze', color: '#dc2626' },
+  { id: 'governance', label: 'Amministratore & Governance', shortLabel: 'Governance', color: '#1e3a8a' },
+  { id: 'structure', label: 'Sede, Licenze, Software & Certificazioni', shortLabel: 'Sede & Licenze', color: '#0d9488' },
+  { id: 'consulting', label: 'Consulenze Strategiche, Legali & Rimborsi', shortLabel: 'Consulenze', color: '#7c3aed' },
+  { id: 'marketing', label: 'Marketing, Web, Adv & Sviluppo Comm.', shortLabel: 'Marketing & Comm.', color: '#d97706' }
 ];
 
 export const DEFAULT_OPERATING_UNITS = [

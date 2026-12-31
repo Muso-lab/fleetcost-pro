@@ -970,7 +970,7 @@ class StorageService {
         !Array.isArray(parsed.operatingUnits) ||
         !parsed.companyOverheads ||
         !Array.isArray(parsed.companyOverheads.items) ||
-        Number(parsed.companyOverheads.schemaVersion || 1) < 2 ||
+        Number(parsed.companyOverheads.schemaVersion || 1) < 3 ||
         parsed.tireParameters?.costPerTireTractorElectric === undefined ||
         parsed.treasuryRules?.acciseRecovery?.enabled === true
       ) {
@@ -1082,10 +1082,29 @@ class StorageService {
       }
     }
 
+    if (version < 3) {
+      const seedPaymentById = Object.fromEntries(
+        (DEFAULT_OVERHEADS.items || []).map((i) => [i.id, i.paymentMode])
+      );
+      items = items.map((item) => {
+        const nextCategory = (item.id === 'ov_utenze' && (!item.macroCategory || item.macroCategory === 'structure'))
+          ? 'utilities'
+          : item.macroCategory;
+        const fallbackPayment = nextCategory === 'staff'
+          ? 'salary_10_16'
+          : (nextCategory === 'utilities' ? 'rid_sdd' : 'd30');
+        return {
+          ...item,
+          macroCategory: nextCategory,
+          paymentMode: item.paymentMode || seedPaymentById[item.id] || fallbackPayment
+        };
+      });
+    }
+
     return {
       ...DEFAULT_OVERHEADS,
       ...raw,
-      schemaVersion: 2,
+      schemaVersion: 3,
       items
     };
   }
@@ -1101,9 +1120,13 @@ class StorageService {
     const nextOverheads = {
       ...DEFAULT_OVERHEADS,
       ...(overheadsConfig || {}),
-      schemaVersion: 2,
+      schemaVersion: 3,
       items: Array.isArray(overheadsConfig?.items)
-        ? overheadsConfig.items.map((item) => ({ ...item, revenuePercent: Number(item.revenuePercent) || 0 }))
+        ? overheadsConfig.items.map((item) => ({
+            ...item,
+            revenuePercent: Number(item.revenuePercent) || 0,
+            paymentMode: item.paymentMode || (item.macroCategory === 'staff' ? 'salary_10_16' : (item.macroCategory === 'utilities' ? 'rid_sdd' : 'd30'))
+          }))
         : []
     };
     const nextSettings = {
