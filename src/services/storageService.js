@@ -3,7 +3,7 @@
 
 import { collection, doc, getDoc, getDocs, onSnapshot, setDoc } from 'firebase/firestore';
 import { db, ensureFirebaseSession } from '../config/firebase';
-import { DEFAULT_FLEET, DEFAULT_TRAILERS, DEFAULT_PROJECTS, DEFAULT_SETTINGS, DEFAULT_OVERHEADS } from '../data/initialData';
+import { DEFAULT_FLEET, DEFAULT_TRAILERS, DEFAULT_PROJECTS, DEFAULT_SETTINGS, DEFAULT_OVERHEADS, DEFAULT_OPERATING_UNITS } from '../data/initialData';
 import {
   calculateSingleProjectMetrics,
   calculateDriverDailyCost,
@@ -453,6 +453,7 @@ class StorageService {
           ...(DEFAULT_SETTINGS.paymentTermsDefaults || {}),
           ...(parsed.paymentTermsDefaults || {})
         },
+        operatingUnits: this.sanitizeOperatingUnits(parsed.operatingUnits),
         companyOverheads: this.migrateOverheadsConfig(parsed.companyOverheads),
         licenseTypes: mergedLicenses
       };
@@ -966,6 +967,7 @@ class StorageService {
         !parsed.refrigerationParams.elettrico ||
         !parsed.accessoryParams ||
         !parsed.paymentTermsDefaults ||
+        !Array.isArray(parsed.operatingUnits) ||
         !parsed.companyOverheads ||
         !Array.isArray(parsed.companyOverheads.items) ||
         Number(parsed.companyOverheads.schemaVersion || 1) < 2 ||
@@ -986,6 +988,52 @@ class StorageService {
     this.notifyListeners({ type: 'data', source: 'local', scopes: ['settings'] });
     this.pushSliceToCloud('settings', settings, true);
     return settings;
+  }
+
+  sanitizeOperatingUnits(raw) {
+    if (!Array.isArray(raw) || raw.length === 0) {
+      return sanitizeForCloud(DEFAULT_OPERATING_UNITS);
+    }
+    const seen = new Set();
+    const cleaned = [];
+    raw.forEach((entry, idx) => {
+      const obj = typeof entry === 'string' ? { name: entry } : (entry || {});
+      const name = String(obj.name || '').trim();
+      if (!name) return;
+      const key = name.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+
+      const keywords = Array.isArray(obj.keywords)
+        ? obj.keywords.map(k => String(k || '').trim().toLowerCase()).filter(Boolean)
+        : (typeof obj.keywords === 'string'
+            ? obj.keywords.split(',').map(k => k.trim().toLowerCase()).filter(Boolean)
+            : []);
+
+      cleaned.push({
+        id: String(obj.id || `hub_${idx}_${key.replace(/[^a-z0-9]+/g, '_')}`),
+        name,
+        address: String(obj.address || '').trim(),
+        keywords
+      });
+    });
+    return cleaned.length > 0 ? cleaned : sanitizeForCloud(DEFAULT_OPERATING_UNITS);
+  }
+
+  getOperatingUnits() {
+    const settings = this.getSettings();
+    return this.sanitizeOperatingUnits(settings?.operatingUnits);
+  }
+
+  saveOperatingUnits(units) {
+    const currentSettings = this.getSettings();
+    const nextUnits = this.sanitizeOperatingUnits(units);
+    const nextSettings = {
+      ...currentSettings,
+      operatingUnits: nextUnits
+    };
+    this.saveSettings(nextSettings);
+    return nextUnits;
   }
 
   migrateOverheadsConfig(raw) {

@@ -11,7 +11,7 @@ import {
   isFrozenProject,
   formatEUR,
   formatPercent,
-  OPERATING_UNITS,
+  getOperatingUnitNames,
   getProjectOperatingUnit
 } from '../utils/cashFlowCalculations';
 import { exportMonthlyFinancialExcel } from '../utils/excelExport';
@@ -70,6 +70,7 @@ const DashboardPage = () => {
   const [projects, setProjects] = useState([]);
   const [settings, setSettings] = useState(null);
   const [overheadsConfig, setOverheadsConfig] = useState(() => storageService.getOverheads());
+  const operatingUnitNames = useMemo(() => getOperatingUnitNames(settings), [settings]);
   const [selectedYear, setSelectedYear] = useState(() => {
     const y = parseInt(searchParams.get('year'), 10);
     return y === 2027 ? 2027 : 2026;
@@ -397,17 +398,19 @@ const DashboardPage = () => {
     if (dashboardHubFilter !== 'all') {
       list = list.filter(p => {
         const v = fleet.find(item => item.id === p.vehicleId);
-        return getProjectOperatingUnit(p, v) === dashboardHubFilter;
+        return getProjectOperatingUnit(p, v, settings?.operatingUnits) === dashboardHubFilter;
       });
     }
 
     if (dashboardSortBy === 'operatingUnit') {
-      const order = { 'Arborio': 1, 'Buccinasco': 2, 'Landriano': 3, 'Caorso': 4, 'Bologna': 5, 'Altro / Sede': 6 };
+      const order = {};
+      operatingUnitNames.forEach((name, i) => { order[name] = i + 1; });
+      order['Altro / Sede'] = operatingUnitNames.length + 1;
       list.sort((a, b) => {
         const vA = fleet.find(item => item.id === a.vehicleId);
         const vB = fleet.find(item => item.id === b.vehicleId);
-        const uA = getProjectOperatingUnit(a, vA);
-        const uB = getProjectOperatingUnit(b, vB);
+        const uA = getProjectOperatingUnit(a, vA, settings?.operatingUnits);
+        const uB = getProjectOperatingUnit(b, vB, settings?.operatingUnits);
         const orderA = order[uA] || 99;
         const orderB = order[uB] || 99;
         if (orderA !== orderB) return orderA - orderB;
@@ -422,7 +425,7 @@ const DashboardPage = () => {
     }
 
     return list;
-  }, [effectiveProjects, dashboardHubFilter, dashboardSortBy, fleet, metricsById]);
+  }, [effectiveProjects, dashboardHubFilter, dashboardSortBy, fleet, metricsById, settings, operatingUnitNames]);
 
   const getScopeBadge = () => {
     if (portfolioScope === 'activeOnly') {
@@ -1391,7 +1394,7 @@ const DashboardPage = () => {
                     className="text-xs font-semibold py-1.5 px-2.5 rounded-xl border border-slate-300 bg-white text-slate-700 focus:ring-2 focus:ring-[#164e87] outline-none cursor-pointer"
                   >
                     <option value="all">Tutti i Poli / Unità</option>
-                    {OPERATING_UNITS.map(hub => (
+                    {operatingUnitNames.map(hub => (
                       <option key={hub} value={hub}>📍 Polo {hub}</option>
                     ))}
                   </select>
@@ -1470,7 +1473,7 @@ const DashboardPage = () => {
                   displayDashboardProjects.map((p, idx) => {
                     const isPot = isPotentialProject(p);
                     const veh = fleet.find(item => item.id === p.vehicleId);
-                    const hubName = getProjectOperatingUnit(p, veh);
+                    const hubName = getProjectOperatingUnit(p, veh, settings?.operatingUnits);
                     const m = metricsById[p.id];
                     const mRev = m?.monthlyRevenue ?? p.monthlyRevenue ?? 0;
                     const mCost = m?.monthlyCost ?? p.monthlyCost ?? 0;

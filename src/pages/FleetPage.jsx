@@ -77,6 +77,12 @@ const FleetPage = () => {
   const [trailers, setTrailers] = useState([]);
   const [projects, setProjects] = useState([]);
   const [settings, setSettings] = useState(null);
+  const operatingUnitNames = useMemo(
+    () => (Array.isArray(settings?.operatingUnits) && settings.operatingUnits.length > 0
+      ? settings.operatingUnits.map(u => (typeof u === 'string' ? u : u?.name)).filter(Boolean)
+      : storageService.getOperatingUnits().map(u => u.name)),
+    [settings]
+  );
 
   const [activeTab, setActiveTab] = useState('vehicles'); // 'vehicles' | 'trailers'
   const [viewMode, setViewMode] = useState('cards'); // 'cards' | 'table'
@@ -125,6 +131,7 @@ const FleetPage = () => {
     capacityPlt: 33,
     status: 'available',
     assignedProject: '',
+    branch: '',
     notes: ''
   });
 
@@ -277,6 +284,7 @@ const FleetPage = () => {
         capacityPlt: item.capacityPlt || 33,
         status: item.status === 'maintenance' ? 'maintenance' : 'available',
         assignedProject: item.assignedProject || '',
+        branch: item.branch || '',
         notes: item.notes || ''
       });
     } else {
@@ -316,6 +324,7 @@ const FleetPage = () => {
           capacityPlt: 33,
           status: 'available',
           assignedProject: '',
+          branch: '',
           notes: ''
         });
       } else {
@@ -353,6 +362,7 @@ const FleetPage = () => {
           capacityPlt: 33,
           status: 'available',
           assignedProject: '',
+          branch: '',
           notes: ''
         });
       }
@@ -1430,6 +1440,28 @@ const FleetPage = () => {
                     onChange={(e) => setFormData({ ...formData, plate: e.target.value.toUpperCase() })}
                     className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 font-mono font-bold uppercase tracking-wider bg-slate-50"
                   />
+                </div>
+              </div>
+
+              {/* Sede Operativa / Polo di assegnazione */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
+                <div className="sm:col-span-6">
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Sede Operativa / Polo Logistico
+                  </label>
+                  <select
+                    value={formData.branch || ''}
+                    onChange={(e) => setFormData({ ...formData, branch: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 bg-white font-semibold text-slate-800"
+                  >
+                    <option value="">-- Nessuna / Jolly --</option>
+                    {operatingUnitNames.map((hub) => (
+                      <option key={hub} value={hub}>📍 {hub}</option>
+                    ))}
+                    {formData.branch && !operatingUnitNames.includes(formData.branch) && (
+                      <option value={formData.branch}>📌 {formData.branch} (attuale)</option>
+                    )}
+                  </select>
                 </div>
               </div>
 

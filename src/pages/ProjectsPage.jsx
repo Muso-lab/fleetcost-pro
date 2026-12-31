@@ -17,7 +17,7 @@ import {
   isRefrigeratedTrailer,
   calculateDriverDailyCost,
   calculateAccessoriesDailyCost,
-  OPERATING_UNITS,
+  getOperatingUnitNames,
   getProjectOperatingUnit,
   COST_ALLOCATION_MODES,
   computeMultiClientAllocation,
@@ -83,6 +83,7 @@ const ProjectsPage = () => {
   const [fleet, setFleet] = useState([]);
   const [trailers, setTrailers] = useState([]);
   const [settings, setSettings] = useState(null);
+  const operatingUnitNames = useMemo(() => getOperatingUnitNames(settings), [settings]);
   const [searchQuery, setSearchQuery] = useState('');
   const [clientFilter, setClientFilter] = useState('all');
   const [managementFilter, setManagementFilter] = useState('all');
@@ -1379,7 +1380,7 @@ const ProjectsPage = () => {
 
     const hubsSet = new Set(effectiveList.map(p => {
       const v = fleet.find(item => item.id === p.vehicleId);
-      return getProjectOperatingUnit(p, v);
+      return getProjectOperatingUnit(p, v, settings?.operatingUnits);
     }).filter(Boolean));
 
     return {
@@ -1531,17 +1532,19 @@ const ProjectsPage = () => {
     if (operatingUnitFilter !== 'all') {
       list = list.filter(p => {
         const v = fleet.find(item => item.id === p.vehicleId);
-        return getProjectOperatingUnit(p, v) === operatingUnitFilter;
+        return getProjectOperatingUnit(p, v, settings?.operatingUnits) === operatingUnitFilter;
       });
     }
 
     if (sortBy === 'operatingUnit') {
-      const order = { 'Arborio': 1, 'Buccinasco': 2, 'Landriano': 3, 'Caorso': 4, 'Bologna': 5, 'Altro / Sede': 6 };
+      const order = {};
+      operatingUnitNames.forEach((name, i) => { order[name] = i + 1; });
+      order['Altro / Sede'] = operatingUnitNames.length + 1;
       list.sort((a, b) => {
         const vA = fleet.find(item => item.id === a.vehicleId);
         const vB = fleet.find(item => item.id === b.vehicleId);
-        const uA = getProjectOperatingUnit(a, vA);
-        const uB = getProjectOperatingUnit(b, vB);
+        const uA = getProjectOperatingUnit(a, vA, settings?.operatingUnits);
+        const uB = getProjectOperatingUnit(b, vB, settings?.operatingUnits);
         const orderA = order[uA] || 99;
         const orderB = order[uB] || 99;
         if (orderA !== orderB) return orderA - orderB;
@@ -1558,7 +1561,7 @@ const ProjectsPage = () => {
     }
 
     return list;
-  }, [filteredProjects, operatingUnitFilter, sortBy, fleet, projectMetricsMap]);
+  }, [filteredProjects, operatingUnitFilter, sortBy, fleet, projectMetricsMap, settings, operatingUnitNames]);
 
   // Gestione riordino manuale delle commesse (Drag & Drop e pulsanti Sposta Su/Giù sui vicini visibili)
   const handleMoveProject = (projectId, direction) => {
@@ -2274,7 +2277,7 @@ const ProjectsPage = () => {
               className="text-xs font-semibold py-2 px-3 rounded-xl border border-slate-300 bg-white text-slate-700 outline-none cursor-pointer"
             >
               <option value="all">Tutti i Poli / Unità</option>
-              {OPERATING_UNITS.map(hub => (
+              {operatingUnitNames.map(hub => (
                 <option key={hub} value={hub}>📍 Polo {hub}</option>
               ))}
             </select>
@@ -2390,7 +2393,7 @@ const ProjectsPage = () => {
                     const assignedTrailer = trailers.find(t => t.id === project.trailerId);
                     const isFrz = isFrozenProject(project);
                     const isPot = !isFrz && isFutureProject(project);
-                    const hubName = getProjectOperatingUnit(project, assignedVeh);
+                    const hubName = getProjectOperatingUnit(project, assignedVeh, settings?.operatingUnits);
                     const isRowExpanded = expandedRowDetailId === project.id;
 
                     return (
@@ -3295,7 +3298,9 @@ const ProjectsPage = () => {
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1 flex items-center justify-between">
                       <span>Unità Operativa (Polo Logistico)</span>
-                      <span className="text-[10px] text-slate-400 font-normal">Arborio, Buccinasco, Landriano, Caorso, Bologna</span>
+                      <span className="text-[10px] text-slate-400 font-normal truncate max-w-[230px]">
+                        {operatingUnitNames.join(', ')}
+                      </span>
                     </label>
                     <select
                       value={formData.operatingUnit || 'auto'}
@@ -3303,9 +3308,15 @@ const ProjectsPage = () => {
                       className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 bg-white"
                     >
                       <option value="auto">⚡ Rilevamento Automatico (da Mezzo o Tratta)</option>
-                      {OPERATING_UNITS.map(hub => (
+                      {operatingUnitNames.map(hub => (
                         <option key={hub} value={hub}>📍 Polo di {hub}</option>
                       ))}
+                      {formData.operatingUnit &&
+                        formData.operatingUnit !== 'auto' &&
+                        formData.operatingUnit !== 'Altro / Sede' &&
+                        !operatingUnitNames.includes(formData.operatingUnit) && (
+                          <option value={formData.operatingUnit}>📌 {formData.operatingUnit} (attuale)</option>
+                        )}
                       <option value="Altro / Sede">🏢 Altro / Sede Centrale</option>
                     </select>
                   </div>

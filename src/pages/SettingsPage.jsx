@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import storageService from '../services/storageService';
-import { formatEUR } from '../utils/cashFlowCalculations';
-import { MARKET_VEHICLE_BENCHMARKS } from '../data/initialData';
+import { formatEUR, normalizeOperatingUnits } from '../utils/cashFlowCalculations';
+import { MARKET_VEHICLE_BENCHMARKS, DEFAULT_OPERATING_UNITS } from '../data/initialData';
 import {
   Settings,
   Save,
@@ -27,13 +27,17 @@ import {
   ChevronDown,
   ChevronUp,
   AlertCircle,
-  Wallet
+  Wallet,
+  MapPin,
+  Plus,
+  Trash2
 } from 'lucide-react';
 
 const SETTINGS_TABS = [
   { id: 'fuels', label: 'Carburanti & Autisti', icon: Fuel },
   { id: 'tires_accessories', label: 'Gomme, Frigo & Accessori', icon: CircleDot },
   { id: 'treasury', label: 'Tesoreria & Proprietà', icon: Shield },
+  { id: 'hubs', label: 'Sedi Operative', icon: MapPin },
   { id: 'backup', label: 'Backup & Cloud', icon: Cloud },
   { id: 'security', label: 'Sicurezza & Password', icon: Lock }
 ];
@@ -68,6 +72,12 @@ const SettingsPage = () => {
   const [backupError, setBackupError] = useState('');
   const [backupRestoring, setBackupRestoring] = useState(false);
   const [backupSuccess, setBackupSuccess] = useState('');
+
+  // Stato gestione Sedi Operative / Poli Logistici
+  const [newHubName, setNewHubName] = useState('');
+  const [newHubAddress, setNewHubAddress] = useState('');
+  const [newHubKeywords, setNewHubKeywords] = useState('');
+  const [hubError, setHubError] = useState('');
 
   // Stato per Sicurezza e Modifica Password
   const [oldPassword, setOldPassword] = useState('');
@@ -332,6 +342,7 @@ const SettingsPage = () => {
 
     const updatedSettings = {
       ...settings,
+      operatingUnits: normalizeOperatingUnits(settings.operatingUnits),
       fuelTypes: sanitizedFuels,
       licenseTypes: sanitizedLicenses,
       ownershipDefaults: {
@@ -377,6 +388,90 @@ const SettingsPage = () => {
     setIsDirty(false);
     setSaveMessage('Impostazioni salvate e sincronizzate sul Cloud!');
     setTimeout(() => setSaveMessage(''), 3500);
+  };
+
+  // --- GESTIONE SEDI OPERATIVE / POLI LOGISTICI ---
+  const operatingUnitsList = normalizeOperatingUnits(settings?.operatingUnits);
+
+  const handleAddOperatingUnit = (e) => {
+    e.preventDefault();
+    setHubError('');
+    const cleanName = newHubName.trim();
+    if (!cleanName) {
+      setHubError('Inserisci il nome della nuova sede operativa.');
+      return;
+    }
+    const exists = operatingUnitsList.some(u => u.name.toLowerCase() === cleanName.toLowerCase());
+    if (exists) {
+      setHubError(`La sede "${cleanName}" è già presente in elenco.`);
+      return;
+    }
+    const kwArray = newHubKeywords
+      .split(',')
+      .map(k => k.trim().toLowerCase())
+      .filter(Boolean);
+    const nextUnits = [
+      ...operatingUnitsList,
+      {
+        id: `hub_${Date.now()}`,
+        name: cleanName,
+        address: newHubAddress.trim() || cleanName,
+        keywords: kwArray
+      }
+    ];
+    const saved = storageService.saveOperatingUnits(nextUnits);
+    setSettings(prev => ({ ...prev, operatingUnits: saved }));
+    setNewHubName('');
+    setNewHubAddress('');
+    setNewHubKeywords('');
+    setSaveMessage(`Sede "${cleanName}" aggiunta e sincronizzata sul Cloud!`);
+    setTimeout(() => setSaveMessage(''), 3500);
+  };
+
+  const handleUpdateOperatingUnit = (unitId, patch, persistNow = false) => {
+    const nextUnits = operatingUnitsList.map(u => {
+      if (u.id !== unitId) return u;
+      return { ...u, ...patch };
+    });
+    setSettings(prev => ({ ...prev, operatingUnits: nextUnits }));
+    if (persistNow) {
+      const saved = storageService.saveOperatingUnits(nextUnits);
+      setSettings(prev => ({ ...prev, operatingUnits: saved }));
+      setIsDirty(false);
+      setSaveMessage('Sedi operative salvate e sincronizzate sul Cloud!');
+      setTimeout(() => setSaveMessage(''), 3000);
+    } else {
+      setIsDirty(true);
+    }
+  };
+
+  const handleDeleteOperatingUnit = (unitId) => {
+    const target = operatingUnitsList.find(u => u.id === unitId);
+    if (!target) return;
+    if (operatingUnitsList.length <= 1) {
+      setHubError('Deve rimanere almeno una sede operativa attiva.');
+      return;
+    }
+    if (!confirm(`Eliminare la sede operativa "${target.name}"?\nLe commesse o i mezzi già assegnati a questa sede manterranno l'etichetta finché non verranno riassegnati.`)) {
+      return;
+    }
+    setHubError('');
+    const nextUnits = operatingUnitsList.filter(u => u.id !== unitId);
+    const saved = storageService.saveOperatingUnits(nextUnits);
+    setSettings(prev => ({ ...prev, operatingUnits: saved }));
+    setSaveMessage(`Sede "${target.name}" rimossa.`);
+    setTimeout(() => setSaveMessage(''), 3000);
+  };
+
+  const handleResetOperatingUnits = () => {
+    if (!confirm('Ripristinare i 5 poli logistici predefiniti (Bologna, Buccinasco, Landriano, Caorso, Arborio)?')) {
+      return;
+    }
+    setHubError('');
+    const saved = storageService.saveOperatingUnits(DEFAULT_OPERATING_UNITS);
+    setSettings(prev => ({ ...prev, operatingUnits: saved }));
+    setSaveMessage('Poli logistici predefiniti ripristinati!');
+    setTimeout(() => setSaveMessage(''), 3000);
   };
 
   const handleExportBackup = () => {
@@ -507,7 +602,7 @@ const SettingsPage = () => {
                 {saveMessage}
               </span>
             )}
-            {['fuels', 'tires_accessories', 'treasury'].includes(activeTab) && (
+            {['fuels', 'tires_accessories', 'treasury', 'hubs'].includes(activeTab) && (
               <button
                 type="button"
                 onClick={handleSaveAll}
@@ -1312,7 +1407,157 @@ const SettingsPage = () => {
           </div>
         )}
 
-        {/* TAB 4: BACKUP & CLOUD */}
+        {/* TAB 4: SEDI OPERATIVE / POLI LOGISTICI */}
+        {activeTab === 'hubs' && (
+          <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+              <div className="flex items-center space-x-2.5">
+                <MapPin className="w-5 h-5 text-[#164e87]" />
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Sedi Operative &amp; Poli Logistici ({operatingUnitsList.length})
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    Ogni nuova sede viene propagata automaticamente in Dashboard, Commesse, Flotta e Simulatore Preventivi (sincronizzata in Cloud)
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleResetOperatingUnits}
+                className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold border border-slate-300 transition"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Ripristina 5 Poli Predefiniti</span>
+              </button>
+            </div>
+
+            {/* Form Aggiunta Nuova Sede */}
+            <form onSubmit={handleAddOperatingUnit} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+              <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                <Plus className="w-4 h-4 text-emerald-600" />
+                <span>Aggiungi Nuova Sede Operativa</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                <div className="md:col-span-3">
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Nome Sede / Polo *</label>
+                  <input
+                    type="text"
+                    value={newHubName}
+                    onChange={(e) => { setNewHubName(e.target.value); setHubError(''); }}
+                    placeholder="Es. Verona, Desenzano..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-[#164e87] outline-none"
+                  />
+                </div>
+                <div className="md:col-span-4">
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Indirizzo / Località (per Simulatore)</label>
+                  <input
+                    type="text"
+                    value={newHubAddress}
+                    onChange={(e) => setNewHubAddress(e.target.value)}
+                    placeholder="Es. Verona Quadrante Europa"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-medium text-slate-800 focus:ring-2 focus:ring-[#164e87] outline-none"
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Parole chiave auto-abbinamento</label>
+                  <input
+                    type="text"
+                    value={newHubKeywords}
+                    onChange={(e) => setNewHubKeywords(e.target.value)}
+                    placeholder="Es. verona, quadrante, vr"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-medium text-slate-800 focus:ring-2 focus:ring-[#164e87] outline-none"
+                  />
+                </div>
+                <div className="md:col-span-2">
+                  <button
+                    type="submit"
+                    className="w-full inline-flex items-center justify-center space-x-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-sm"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Aggiungi</span>
+                  </button>
+                </div>
+              </div>
+              {hubError && (
+                <div className="text-xs font-bold text-rose-700 flex items-center gap-1.5 pt-1">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  <span>{hubError}</span>
+                </div>
+              )}
+              <p className="text-[10px] text-slate-500">
+                Suggerimento: le parole chiave (separate da virgola) permettono al sistema di abbinare automaticamente una commessa a questa sede se il nome/tratta contiene una di queste parole.
+              </p>
+            </form>
+
+            {/* Elenco Sedi Operative Esistenti (modificabili inline) */}
+            <div className="overflow-x-auto border border-slate-200 rounded-2xl">
+              <table className="w-full text-left border-collapse min-w-[680px]">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    <th className="py-2.5 px-4 w-[200px]">Nome Sede / Polo</th>
+                    <th className="py-2.5 px-3 w-[250px]">Località / Indirizzo Simulatore</th>
+                    <th className="py-2.5 px-3">Parole Chiave (separate da virgola)</th>
+                    <th className="py-2.5 px-3 w-16 text-center">Azioni</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {operatingUnitsList.map((unit) => (
+                    <tr key={unit.id} className="hover:bg-slate-50/80 transition">
+                      <td className="py-2.5 px-4">
+                        <div className="flex items-center gap-2">
+                          <MapPin className="w-3.5 h-3.5 text-[#164e87] flex-shrink-0" />
+                          <input
+                            type="text"
+                            value={unit.name}
+                            onChange={(e) => handleUpdateOperatingUnit(unit.id, { name: e.target.value })}
+                            onBlur={() => handleUpdateOperatingUnit(unit.id, {}, true)}
+                            className="w-full px-2 py-1 rounded-lg border border-transparent hover:border-slate-200 focus:border-[#164e87] focus:bg-white bg-transparent font-bold text-slate-800 outline-none"
+                          />
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <input
+                          type="text"
+                          value={unit.address || ''}
+                          placeholder="Indirizzo o città..."
+                          onChange={(e) => handleUpdateOperatingUnit(unit.id, { address: e.target.value })}
+                          onBlur={() => handleUpdateOperatingUnit(unit.id, {}, true)}
+                          className="w-full px-2 py-1 rounded-lg border border-transparent hover:border-slate-200 focus:border-[#164e87] focus:bg-white bg-transparent font-medium text-slate-700 outline-none"
+                        />
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <input
+                          type="text"
+                          value={Array.isArray(unit.keywords) ? unit.keywords.join(', ') : (unit.keywords || '')}
+                          placeholder="parola1, parola2..."
+                          onChange={(e) => handleUpdateOperatingUnit(unit.id, {
+                            keywords: e.target.value.split(',').map(k => k.trim().toLowerCase()).filter(Boolean)
+                          })}
+                          onBlur={() => handleUpdateOperatingUnit(unit.id, {}, true)}
+                          className="w-full px-2 py-1 rounded-lg border border-transparent hover:border-slate-200 focus:border-[#164e87] focus:bg-white bg-transparent text-slate-600 outline-none"
+                        />
+                      </td>
+                      <td className="py-2.5 px-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteOperatingUnit(unit.id)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                          title={`Elimina sede ${unit.name}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 5: BACKUP & CLOUD */}
         {activeTab === 'backup' && (
           <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">

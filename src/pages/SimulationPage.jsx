@@ -2466,9 +2466,21 @@ const SimulationPage = () => {
                 {/* Lista Indirizzi / Tappe (Partenza, Tappe Intermedie, Arrivo) */}
                 <div className="space-y-2">
                   <datalist id="four-known-hubs-list">
-                    {KNOWN_LOGISTICS_HUBS.map(h => (
-                      <option key={h.name} value={h.name} />
-                    ))}
+                    {(() => {
+                      const customHubNames = (Array.isArray(settings?.operatingUnits) ? settings.operatingUnits : storageService.getOperatingUnits())
+                        .map(u => (typeof u === 'string' ? u : (u?.address || u?.name || '')).trim())
+                        .filter(Boolean);
+                      const knownNames = KNOWN_LOGISTICS_HUBS.map(h => h.name);
+                      const seen = new Set();
+                      return [...customHubNames, ...knownNames]
+                        .filter(name => {
+                          const key = name.toLowerCase();
+                          if (seen.has(key)) return false;
+                          seen.add(key);
+                          return true;
+                        })
+                        .map(name => <option key={name} value={name} />);
+                    })()}
                   </datalist>
 
                   {routeStops.map((stop, idx) => (

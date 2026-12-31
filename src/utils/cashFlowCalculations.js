@@ -2416,7 +2416,7 @@ export const recalculateProjectCost = (project, fleet = [], trailers = [], setti
 };
 
 /**
- * Unità Operative / Poli Logistici ufficiali FOUR
+ * Unità Operative / Poli Logistici ufficiali FOUR (fallback predefinito)
  */
 export const OPERATING_UNITS = [
   'Bologna',
@@ -2426,23 +2426,109 @@ export const OPERATING_UNITS = [
   'Arborio'
 ];
 
+const DEFAULT_OPERATING_UNIT_OBJECTS = [
+  { id: 'hub_bologna', name: 'Bologna', address: 'Bologna Interporto (Bentivoglio)', keywords: ['bologna', 'interporto', 'granarolo', 'camst', 'decathlon'] },
+  { id: 'hub_buccinasco', name: 'Buccinasco', address: 'Buccinasco (MI)', keywords: ['buccinasco', 'milano', 'cossato', 'gravedona'] },
+  { id: 'hub_landriano', name: 'Landriano', address: 'Landriano (PV)', keywords: ['landriano'] },
+  { id: 'hub_caorso', name: 'Caorso', address: 'Caorso (PC)', keywords: ['caorso', 'piacenza'] },
+  { id: 'hub_arborio', name: 'Arborio', address: 'Arborio (VC)', keywords: ['arborio'] }
+];
+
+const DEFAULT_OPERATING_UNIT_IDS = new Set(DEFAULT_OPERATING_UNIT_OBJECTS.map(u => u.id));
+
 /**
- * Risolve l'Unità Operativa (Polo) di una commessa
+ * Normalizza la lista delle sedi operative da `settings`, array di oggetti o array di stringhe.
  */
-export const getProjectOperatingUnit = (project, vehicle = null) => {
+export const normalizeOperatingUnits = (settingsOrUnits = null) => {
+  const raw = Array.isArray(settingsOrUnits)
+    ? settingsOrUnits
+    : (Array.isArray(settingsOrUnits?.operatingUnits) ? settingsOrUnits.operatingUnits : null);
+
+  if (!raw || raw.length === 0) {
+    return DEFAULT_OPERATING_UNIT_OBJECTS.map(u => ({ ...u, keywords: [...u.keywords] }));
+  }
+
+  const seen = new Set();
+  const result = [];
+  raw.forEach((entry, idx) => {
+    const obj = typeof entry === 'string' ? { name: entry } : (entry || {});
+    const name = String(obj.name || '').trim();
+    if (!name) return;
+    const key = name.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+
+    const defMatch = DEFAULT_OPERATING_UNIT_OBJECTS.find(d => d.name.toLowerCase() === key);
+    const keywords = Array.isArray(obj.keywords)
+      ? obj.keywords.map(k => String(k || '').trim().toLowerCase()).filter(Boolean)
+      : (typeof obj.keywords === 'string'
+          ? obj.keywords.split(',').map(k => k.trim().toLowerCase()).filter(Boolean)
+          : (defMatch ? [...defMatch.keywords] : []));
+
+    result.push({
+      id: String(obj.id || defMatch?.id || `hub_${idx}_${key.replace(/[^a-z0-9]+/g, '_')}`),
+      name,
+      address: String(obj.address ?? defMatch?.address ?? '').trim(),
+      keywords
+    });
+  });
+
+  return result.length > 0
+    ? result
+    : DEFAULT_OPERATING_UNIT_OBJECTS.map(u => ({ ...u, keywords: [...u.keywords] }));
+};
+
+/**
+ * Restituisce i soli nomi delle sedi operative configurate.
+ */
+export const getOperatingUnitNames = (settingsOrUnits = null) => {
+  return normalizeOperatingUnits(settingsOrUnits).map(u => u.name);
+};
+
+/**
+ * Risolve l'Unità Operativa (Polo) di una commessa in modo dinamico rispetto alle sedi configurate.
+ */
+export const getProjectOperatingUnit = (project, vehicle = null, settingsOrUnits = null) => {
   if (project?.operatingUnit && project.operatingUnit !== 'auto') {
     return project.operatingUnit;
   }
-  if (vehicle?.branch && OPERATING_UNITS.includes(vehicle.branch)) {
-    return vehicle.branch;
+
+  const units = normalizeOperatingUnits(settingsOrUnits);
+  const branchClean = String(vehicle?.branch || '').trim().toLowerCase();
+  if (branchClean) {
+    const branchMatch = units.find(u => u.name.toLowerCase() === branchClean);
+    if (branchMatch) return branchMatch.name;
   }
+
   const text = `${project?.name || ''} ${project?.route || ''} ${project?.client || ''} ${vehicle?.branch || ''} ${vehicle?.clientSite || ''}`.toLowerCase();
-  if (text.includes('arborio')) return 'Arborio';
-  if (text.includes('landriano')) return 'Landriano';
-  if (text.includes('caorso') || text.includes('piacenza')) return 'Caorso';
-  if (text.includes('buccinasco') || text.includes('milano') || text.includes('cossato') || text.includes('gravedona')) return 'Buccinasco';
-  if (text.includes('bologna') || text.includes('interporto') || text.includes('granarolo') || text.includes('camst') || text.includes('decathlon')) return 'Bologna';
-  return 'Bologna';
+
+  // 1. Prima controlla i poli personalizzati aggiunti dall'utente
+  const customUnits = units.filter(u => !DEFAULT_OPERATING_UNIT_IDS.has(u.id));
+  for (const unit of customUnits) {
+    const nameLower = unit.name.toLowerCase();
+    if (nameLower && text.includes(nameLower)) return unit.name;
+    if (Array.isArray(unit.keywords) && unit.keywords.some(kw => kw && text.includes(kw))) {
+      return unit.name;
+    }
+  }
+
+  // 2. Poi controlla i nomi esatti e le keywords dei poli predefiniti (ordine originale: Arborio, Landriano, Caorso, Buccinasco, Bologna)
+  const defaultPriority = ['hub_arborio', 'hub_landriano', 'hub_caorso', 'hub_buccinasco', 'hub_bologna'];
+  const defaultUnits = units
+    .filter(u => DEFAULT_OPERATING_UNIT_IDS.has(u.id))
+    .sort((a, b) => defaultPriority.indexOf(a.id) - defaultPriority.indexOf(b.id));
+
+  for (const unit of defaultUnits) {
+    const nameLower = unit.name.toLowerCase();
+    if (nameLower && text.includes(nameLower)) return unit.name;
+  }
+  for (const unit of defaultUnits) {
+    if (Array.isArray(unit.keywords) && unit.keywords.some(kw => kw && text.includes(kw))) {
+      return unit.name;
+    }
+  }
+
+  return units[0]?.name || 'Bologna';
 };
 
 const OVERHEAD_MACRO_META = {

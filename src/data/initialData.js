@@ -3373,6 +3373,13 @@ export const DEFAULT_SETTINGS = {
     "extraPaymentTermsDays": 30,
     "suppliersPaymentTermsDays": 30
   },
+  "operatingUnits": [
+    { "id": "hub_bologna", "name": "Bologna", "address": "Bologna Interporto (Bentivoglio)", "keywords": ["bologna", "interporto", "granarolo", "camst", "decathlon"] },
+    { "id": "hub_buccinasco", "name": "Buccinasco", "address": "Buccinasco (MI)", "keywords": ["buccinasco", "milano", "cossato", "gravedona"] },
+    { "id": "hub_landriano", "name": "Landriano", "address": "Landriano (PV)", "keywords": ["landriano"] },
+    { "id": "hub_caorso", "name": "Caorso", "address": "Caorso (PC)", "keywords": ["caorso", "piacenza"] },
+    { "id": "hub_arborio", "name": "Arborio", "address": "Arborio (VC)", "keywords": ["arborio"] }
+  ],
   "companyOverheads": {
     "schemaVersion": 2,
     "headcount": 23,
@@ -3770,6 +3777,14 @@ export const OVERHEAD_MACRO_CATEGORIES = [
   { id: 'structure', label: 'Struttura, Utenze, Licenze & Certificazioni', color: '#6366f1' },
   { id: 'consulting', label: 'Consulenze Strategiche, Legali & Rimborsi', color: '#8b5cf6' },
   { id: 'marketing', label: 'Marketing, Web, Adv & Fiere', color: '#f59e0b' }
+];
+
+export const DEFAULT_OPERATING_UNITS = [
+  { id: 'hub_bologna', name: 'Bologna', address: 'Bologna Interporto (Bentivoglio)', keywords: ['bologna', 'interporto', 'granarolo', 'camst', 'decathlon'] },
+  { id: 'hub_buccinasco', name: 'Buccinasco', address: 'Buccinasco (MI)', keywords: ['buccinasco', 'milano', 'cossato', 'gravedona'] },
+  { id: 'hub_landriano', name: 'Landriano', address: 'Landriano (PV)', keywords: ['landriano'] },
+  { id: 'hub_caorso', name: 'Caorso', address: 'Caorso (PC)', keywords: ['caorso', 'piacenza'] },
+  { id: 'hub_arborio', name: 'Arborio', address: 'Arborio (VC)', keywords: ['arborio'] }
 ];
 
 export const DEFAULT_OVERHEADS = DEFAULT_SETTINGS.companyOverheads;
